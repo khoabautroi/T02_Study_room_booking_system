@@ -1,10 +1,17 @@
 """Minimal FastAPI entry point for local development."""
 
+import os
+
 import uvicorn
 from fastapi import FastAPI
 
 
 app = FastAPI(title="StudySpace API", version="0.1.0")
+
+
+if os.getenv("KHOA_BOOKING_MONGO_URI"):
+    from features.bookings.api import router
+    app.include_router(router)
 
 
 @app.get("/api/v1/health", tags=["health"])

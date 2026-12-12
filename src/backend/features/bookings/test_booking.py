@@ -1,0 +1,111 @@
+"""Integration checks on a disposable database on a local MongoDB replica set."""
+import os
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
+from threading import Barrier
+from uuid import uuid4
+
+from fastapi import HTTPException
+from pymongo import MongoClient
+
+from .seed import reset
+from .service import LOCAL, acquire, confirm, room_hours, valid_roster
+
+NOW = datetime(2026, 12, 11, 9, tzinfo=LOCAL)
+DAY = (NOW + timedelta(days=1)).date()
+A, B, C, D = [f"9900000{i}" for i in range(1, 5)]
+GROUP = [A, B, C, D]
+
+
+class Rules(unittest.TestCase):
+    def test_interval(self):
+        for day, start, end in [(DAY, 6, 8), (DAY, 16, 18), (DAY, 9, 9),
+                                (DAY + timedelta(days=7), 10, 11), (NOW.date(), 8, 9)]:
+            with self.subTest(day=day, start=start, end=end), self.assertRaises(HTTPException):
+                room_hours(day, start, end, NOW)
+        self.assertEqual(len(room_hours(DAY, 7, 17, NOW)), 10)
+
+    def test_roster(self):
+        for group in ([A,B,C], [A,B,C,D,A], [B,C,D,"99000005"], [A,B,C," "]):
+            with self.subTest(group=group), self.assertRaises(HTTPException):
+                valid_roster(A, group)
+        valid_roster(A, GROUP)
+
+
+class Transactions(unittest.TestCase):
+    def setUp(self):
+        port = int(os.getenv("KHOA_LOCAL_TEST_PORT", "27017"))
+        self.client = MongoClient("127.0.0.1", port, tz_aware=True, serverSelectionTimeoutMS=4000)
+        self.db = self.client["khoa_booking_test_" + uuid4().hex]
+        self.addCleanup(self.client.close)
+        self.addCleanup(self.client.drop_database, self.db.name)
+        self.tokens = reset(self.db, DAY)
+
+    def hold(self, who=A, now=NOW):
+        return acquire(self.db, who, "R201", DAY, 10, 12, lambda: now)["holdId"]
+
+    def test_confirm_replay_and_owner(self):
+        hold = self.hold()
+        with self.assertRaises(HTTPException):
+            confirm(self.db, B, hold, GROUP, lambda: NOW)
+        result = confirm(self.db, A, hold, GROUP, lambda: NOW + timedelta(seconds=299))
+        with self.assertRaises(HTTPException):
+            confirm(self.db, A, hold, GROUP, lambda: NOW)
+        self.assertEqual(self.db.slots.count_documents({"sourceId": result["bookingId"]}), 2)
+        self.assertEqual(self.db.bookings.count_documents({}), 1)
+
+    def test_expiry_reclaims_without_cleanup(self):
+        hold = self.hold()
+        expiry = NOW + timedelta(minutes=5)
+        with self.assertRaises(HTTPException):
+            confirm(self.db, A, hold, GROUP, lambda: expiry)
+        fresh = self.hold(B, expiry)
+        self.assertEqual(self.db.slots.count_documents({"sourceId": fresh}), 2)
+
+    def test_partial_conflict_rolls_back(self):
+        second = {"room":"R201", "hour": datetime(2026,12,12,11,tzinfo=LOCAL)}
+        for kind in ("maintenance", "booking"):
+            self.db.slots.update_one({"_id":second}, {"$set":{"kind":kind}})
+            with self.assertRaises(HTTPException):
+                self.hold()
+            self.assertEqual(self.db.slots.count_documents({"kind":"free"}), 1)
+            self.assertEqual(self.db.holds.count_documents({}), 0)
+
+    def test_race(self):
+        gate = Barrier(2)
+        def compete(who):
+            gate.wait()
+            try:
+                hold = self.hold(who)
+                confirm(self.db, who, hold, GROUP, lambda: NOW)
+                return 201
+            except HTTPException as exc:
+                return exc.status_code
+        with ThreadPoolExecutor(2) as pool:
+            self.assertEqual(sorted(pool.map(compete, [A,B])), [201,409])
+        self.assertEqual(self.db.bookings.count_documents({}), 1)
+        self.assertEqual(self.db.slots.count_documents({"kind":"booking"}), 2)
+
+    def test_http_booking(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from .api import booking_clock, database, router
+
+        app = FastAPI()
+        app.include_router(router)
+        app.dependency_overrides[database] = lambda: self.db
+        app.dependency_overrides[booking_clock] = lambda: (lambda: NOW)
+        headers = {"Authorization": "Bearer " + self.tokens[A]}
+        interval = {"roomId":"R201", "day":DAY.isoformat(), "startHour":10, "endHour":12}
+        with TestClient(app) as client:
+            url = "/api/v1/bookings/hold"
+            self.assertEqual(client.post(url, json=interval).status_code, 401)
+            invalid = dict(interval, startHour=10.5)
+            self.assertEqual(client.post(url, json=invalid, headers=headers).status_code, 422)
+            response = client.post(url, json=interval, headers=headers)
+            self.assertEqual(response.status_code, 201, response.text)
+            body = {"holdId":response.json()["holdId"], "participantIds":GROUP}
+            response = client.post("/api/v1/bookings/confirm", json=body, headers=headers)
+            self.assertEqual(response.status_code, 201, response.text)
+            self.assertEqual(response.json()["status"], "confirmed")
