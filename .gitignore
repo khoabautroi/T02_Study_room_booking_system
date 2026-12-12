@@ -1,0 +1,4 @@
+src/frontend/node_modules/
+src/frontend/.expo/
+src/backend/.venv/
+__pycache__/

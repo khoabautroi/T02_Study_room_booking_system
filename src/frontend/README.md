@@ -1,11 +1,11 @@
 # StudySpace Frontend Skeleton
 
-Đây là khung Expo + TypeScript tối giản. Chỉ `App.tsx` có mã để Expo khởi động; các folder feature chưa có code, screen, hook hay API client.
+Màn hình khởi động kiểm tra kết nối với FastAPI. Xem [hướng dẫn chạy cả hai thành phần](../../README.md) để cấu hình Android Emulator hoặc điện thoại thật.
 
 ## Chạy ứng dụng
 
 ```powershell
-npm install
+npm ci
 npx expo start
 ```
 
