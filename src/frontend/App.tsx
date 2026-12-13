@@ -1,12 +1,17 @@
 import { useEffect, useState } from "react";
 import { Button, Platform, Text, View } from "react-native";
 
+import { SignIn, type Session, type Destination } from "./src/features/auth/SignIn";
+
 declare const process: { env: { EXPO_PUBLIC_API_URL?: string } };
 
 const apiUrl = process.env.EXPO_PUBLIC_API_URL ??
   (Platform.OS === "android" ? "http://10.0.2.2:8000" : "http://127.0.0.1:8000");
 
 export default function App() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [pending, setPending] = useState<Destination | null>(null);
+  const [screen, setScreen] = useState<Destination>({screen: "Home"});
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState<"loading" | "ok" | "error">("loading");
 
@@ -46,6 +51,24 @@ export default function App() {
         setStatus("loading");
         setAttempt(value => value + 1);
       }} />
+      {session ? <>
+        <Text>Đã đăng nhập · {session.user.id} · {session.user.role}</Text>
+        <Text>{screen.screen === "Admin" ? "Quản trị thư viện" :
+          screen.screen === "My Bookings" ? "Lịch đặt của tôi" : "Trang chủ"}</Text>
+        <Button title="Đăng xuất" onPress={() => {
+          setSession(null);
+          setScreen({screen: "Home"});
+        }} />
+      </> : <>
+        <Button title="Đăng nhập" onPress={() => setPending({screen: "Home"})} />
+        <Button title="Lịch đặt của tôi" onPress={() => setPending({screen: "My Bookings"})} />
+      </>}
+      {pending && <SignIn apiUrl={apiUrl} pending={pending} onCancel={() => setPending(null)}
+        onSuccess={(userSession, target) => {
+          setSession(userSession);
+          setScreen(target);
+          setPending(null);
+        }} />}
     </View>
   );
 }
