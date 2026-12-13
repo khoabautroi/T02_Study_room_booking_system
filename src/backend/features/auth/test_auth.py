@@ -148,6 +148,15 @@ def test_mail_failure(lab, monkeypatch):
     assert db.auth_codes.count_documents({}) == 0
 
 
+def test_pa3_account(lab):
+    c, db, _ = lab
+    db.accounts.delete_one({"email": EMAIL})
+    db.accounts.insert_one({"role": "Student", "studentId": "99000001", "email": EMAIL})
+    token = verify(c, request(lab)).json()["accessToken"]
+    c.headers["Authorization"] = "Bearer " + token
+    assert c.get("/student").json() == "99000001"
+
+
 if __name__ == "__main__":
     # Opt-in loopback demo. No real recipients, Atlas credentials or fixed codes.
     import os
