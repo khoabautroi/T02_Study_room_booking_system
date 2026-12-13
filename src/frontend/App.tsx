@@ -1,9 +1,51 @@
-import { Text, View } from "react-native";
+import { useEffect, useState } from "react";
+import { Button, Platform, Text, View } from "react-native";
+
+declare const process: { env: { EXPO_PUBLIC_API_URL?: string } };
+
+const apiUrl = process.env.EXPO_PUBLIC_API_URL ??
+  (Platform.OS === "android" ? "http://10.0.2.2:8000" : "http://127.0.0.1:8000");
 
 export default function App() {
+  const [attempt, setAttempt] = useState(0);
+  const [status, setStatus] = useState<"loading" | "ok" | "error">("loading");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    async function checkHealth() {
+      try {
+        const response = await fetch(apiUrl.replace(/\/$/, "") + "/api/v1/health", {
+          signal: controller.signal,
+        });
+        const healthy = response.ok && (await response.json()).status === "ok";
+        if (active) setStatus(healthy ? "ok" : "error");
+      } catch {
+        if (active) setStatus("error");
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+    void checkHealth();
+    return () => {
+      active = false;
+      clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [attempt]);
+
   return (
-    <View>
-      <Text>StudySpace skeleton</Text>
+    <View style={{ flex: 1, justifyContent: "center", padding: 24, gap: 16 }}>
+      <Text style={{ fontSize: 24 }}>StudySpace</Text>
+      <Text accessibilityLiveRegion="polite">
+        {status === "ok" ? "Đã kết nối máy chủ" :
+          status === "loading" ? "Đang kết nối…" : "Chưa kết nối được máy chủ"}
+      </Text>
+      <Button title="Kiểm tra lại" disabled={status === "loading"} onPress={() => {
+        setStatus("loading");
+        setAttempt(value => value + 1);
+      }} />
     </View>
   );
 }
