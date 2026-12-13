@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
 import { Button, Platform, Text, View } from "react-native";
 
-declare const process: { env: { EXPO_PUBLIC_API_URL?: string } };
+import RoomCatalogue from "./src/features/admin/RoomCatalogue";
+
+declare const process: { env: { EXPO_PUBLIC_API_URL?: string; EXPO_PUBLIC_ADMIN_FIXTURE?: string } };
 
 const apiUrl = process.env.EXPO_PUBLIC_API_URL ??
   (Platform.OS === "android" ? "http://10.0.2.2:8000" : "http://127.0.0.1:8000");
 
 export default function App() {
+  const [showAdmin, setShowAdmin] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState<"loading" | "ok" | "error">("loading");
 
@@ -35,6 +38,10 @@ export default function App() {
     };
   }, [attempt]);
 
+  if (showAdmin && process.env.EXPO_PUBLIC_ADMIN_FIXTURE === "1") {
+    return <RoomCatalogue apiUrl={apiUrl} onBack={() => setShowAdmin(false)} />;
+  }
+
   return (
     <View style={{ flex: 1, justifyContent: "center", padding: 24, gap: 16 }}>
       <Text style={{ fontSize: 24 }}>StudySpace</Text>
@@ -42,6 +49,8 @@ export default function App() {
         {status === "ok" ? "Đã kết nối máy chủ" :
           status === "loading" ? "Đang kết nối…" : "Chưa kết nối được máy chủ"}
       </Text>
+      {process.env.EXPO_PUBLIC_ADMIN_FIXTURE === "1" && status === "ok" &&
+        <Button title="Room management (fixture)" onPress={() => setShowAdmin(true)} />}
       <Button title="Kiểm tra lại" disabled={status === "loading"} onPress={() => {
         setStatus("loading");
         setAttempt(value => value + 1);
