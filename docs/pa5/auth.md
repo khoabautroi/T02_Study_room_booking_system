@@ -1,0 +1,69 @@
+# StudySpace sign-in and API permissions · #9
+
+## Try without Atlas or an email account
+
+Use Python 3.12. In a virtual environment, start in `src/backend`.
+
+```sh
+python -m pip install -r requirements.txt
+python -m pip install pytest httpx mongomock aiosmtpd
+python -m pytest -q features/auth
+python -m features.auth.test_auth
+```
+
+The last command starts a **local demo only** on 127.0.0.1:8000 with an in-memory database and a loopback SMTP inbox on port 18026. Only the demo prints synthetic email to its terminal. Never expose this runner or use it with real accounts. Restarting clears demo data and sessions.
+
+1. In a second terminal in `src/frontend`, run `npm ci` then `npx expo start`. Use Android Emulator with the default API URL (10.0.2.2:8000). For a physical phone use a separately configured server over HTTPS via EXPO_PUBLIC_API_URL.
+2. Choose **Lịch đặt của tôi** and enter **99000001@student.hcmus.edu.vn**. Choose **Gửi OTP**. Read the six digits in the backend terminal. Requesting a code alone leaves the visitor signed out.
+3. Try a wrong code, then the correct code. The student returns to **Lịch đặt của tôi**. Sign out, select **Đăng nhập**, and try **library@hcmus.edu.vn** for the admin destination. Cancel should dismiss the modal. Follow the 60-second resend timer.
+4. These are destination labels until the rooms, bookings and admin screens land. No booking is created by logging in. Keep the pending room, date and hours in the caller. Pass a Booking destination to SignIn and resume it from onSuccess. Recheck availability before submitting a hold. Session state is memory-only.
+
+## HTTP contract
+
+Prefix **/api/v1/auth**. Use JSON and HTTPS for deployed traffic.
+
+| Method and path | Input | Result |
+| --- | --- | --- |
+| POST /request-otp | `{"email":"99000001@student.hcmus.edu.vn"}` | 202 with retryAfter in seconds. Only approved accounts receive mail. |
+| POST /verify-otp | Same email plus a string field named code containing the six digits | 200 with accessToken, tokenType Bearer, user.id and user.role |
+| GET /me | Authorization header | 200 with id and role read from the account |
+
+Send `Authorization: Bearer <accessToken>`. The Expo helper `authHeaders(session)` returns this header. Never send the owner's identity or role as proof of access. On 401 clear local session and sign in again. On 403 show access denied. A 422 means invalid input, 429 means wait, and 503 can indicate configuration or delivery failure. Keep tokens and codes out of issues, logs and screenshots.
+
+## Khoa · #8
+
+After merging both branches, replace the sandbox tokenHash dependency in bookings/api.py. Remove the local test student function and its bearer imports.
+
+```python
+from features.auth.api import student_id as student
+# Existing hold/book routes can keep owner=Depends(student).
+```
+
+The dependency returns the signed-in student's MSSV string (for example 99000001). Use it for hold ownership, roster validation and student-only actions. For booking updates shared with librarians, load the booking server-side, call `check_owner(user, booking_owner_mssv)` before mutation and retain the business constraints. Never use an ID from the incoming body as the saved owner. Do not use the sandbox reset script on shared accounts.
+
+## Gia Huy · #11
+
+```python
+from fastapi import Depends
+from features.auth.api import current_user, require_admin, check_owner
+
+# On a room write, maintenance or cross-owner admin endpoint:
+# def create_room(payload: RoomInput, actor=Depends(require_admin)): ...
+# On a shared booking endpoint:
+# def update_booking(..., user=Depends(current_user)):
+#     check_owner(user, stored_booking_owner_mssv)
+```
+
+Only public room search and details can omit these checks. The API loads the current role on each protected request. A disabled account loses access immediately. The admin dependency returns a User with id and role. The server never infers admin from an email domain.
+
+## Real environment
+
+Start with `python main.py` after setting backend-only environment variables outside the repository. Health remains available without auth configuration.
+
+- AUTH_MONGO_URI for MongoDB Atlas, AUTH_DB (default studyspace), AUTH_SECRET (at least 32 random bytes, same secret across workers).
+- SMTP_HOST, SMTP_PORT (587 by default), SMTP_FROM and, when required, SMTP_USER and SMTP_PASSWORD. Non-loopback hosts require STARTTLS.
+- AUTH_STUDENT_DOMAIN can add an approved student domain. AUTH_STAFF_DOMAIN defaults to hcmus.edu.vn. student.hcmus.edu.vn is accepted by default.
+- Provision accounts in the **accounts** collection. Normalize email to lowercase and keep it unique. PA3 accounts have an ObjectId, role Student or Admin, createdAt, and a studentId string for students. The sandbox also accepts string IDs with a configured role and email. Bare sandbox tokenHash records cannot sign in. Only trusted staff may assign roles.
+- The service creates a unique sparse email index and an expiry index on **auth_codes**. Allow index creation. Only keyed digests of codes are stored. Server-side expiration is enforced independently of MongoDB cleanup.
+
+Implementation defaults for this PR are five minutes and five attempts per OTP and one hour per JWT. A fresh request after cooldown replaces the previous challenge. Signing out discards the in-memory token. Test the actual SMTP relay, Atlas and mobile network before deployment.
