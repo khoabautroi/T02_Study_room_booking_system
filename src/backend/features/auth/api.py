@@ -1,4 +1,4 @@
-"""StudySpace UC-05. Accounts are provisioned server-side, keyed by MSSV/staff ID."""
+"""StudySpace UC-05. Accounts are provisioned server-side."""
 import hashlib
 import hmac
 import os
@@ -12,6 +12,7 @@ from functools import lru_cache
 from typing import Literal
 
 import jwt
+from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
@@ -65,7 +66,8 @@ def address(raw):
     email = raw.strip().lower()
     domain = email.partition("@")[2]
     if not re.fullmatch(r"[a-z0-9][a-z0-9._+-]{0,63}@[a-z0-9.-]+", email) or (
-        domain not in {"student.hcmus.edu.vn", os.getenv("AUTH_STAFF_DOMAIN", "hcmus.edu.vn")}
+        domain not in {"student.hcmus.edu.vn", os.getenv("AUTH_STAFF_DOMAIN", "hcmus.edu.vn"),
+                       os.getenv("AUTH_STUDENT_DOMAIN", "student.hcmus.edu.vn")}
     ):
         raise HTTPException(422, "University email required")
     return email
@@ -73,9 +75,23 @@ def address(raw):
 
 def lookup(db, query):
     account = db.accounts.find_one(query)
-    if account and account.get("role") in ("admin", "student") and not account.get("disabled"):
-        return account
-    return None
+    if not account or account.get("disabled"):
+        return None
+    role = account.get("role")
+    if role not in ("Student", "Admin", "student", "admin"):
+        return None
+    account["role"] = role.lower()
+    return account
+
+
+def identity(account):
+    # PA3 stores ObjectId and studentId. Khoa's test fixtures use MSSV as _id.
+    identifier = str(account["_id"])
+    if account["role"] == "student":
+        identifier = account.get("studentId", account["_id"])
+        if not isinstance(identifier, str) or not identifier.strip():
+            raise HTTPException(403, "Student ID required")
+    return User(id=identifier, role=account["role"])
 
 
 def send(email, code):
@@ -145,11 +161,12 @@ def verify(body: Verification, response: Response, db=Depends(database)):
     if not account:
         raise invalid
     now = datetime.now(UTC)
-    token = jwt.encode({"sub": account["_id"], "iss": ISSUER, "aud": AUDIENCE,
+    user = identity(account)
+    token = jwt.encode({"sub": str(account["_id"]), "oid": isinstance(account["_id"], ObjectId), "iss": ISSUER, "aud": AUDIENCE,
                         "iat": now, "exp": now + timedelta(hours=1)}, secret(), algorithm="HS256")
     response.headers["Cache-Control"] = "no-store"
     return {"accessToken": token, "tokenType": "Bearer",
-            "user": User(id=account["_id"], role=account["role"])}
+            "user": user}
 
 
 def current_user(credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
@@ -163,10 +180,11 @@ def current_user(credentials: HTTPAuthorizationCredentials | None = Depends(bear
                             options={"require": ["exp", "iat", "sub"]})
     except jwt.InvalidTokenError:
         raise invalid from None
-    account = lookup(db, {"_id": claims["sub"]})
+    key = ObjectId(claims["sub"]) if claims.get("oid") else claims["sub"]
+    account = lookup(db, {"_id": key})
     if not account:
         raise invalid
-    return User(id=account["_id"], role=account["role"])
+    return identity(account)
 
 
 def student_id(user: User = Depends(current_user)) -> str:
