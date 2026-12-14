@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Button, Platform, Text, View } from "react-native";
 
 import RoomCatalogue from "./src/features/admin/RoomCatalogue";
+import AdminFixtureViews from "./src/features/admin/AdminFixtureViews";
 
 declare const process: { env: { EXPO_PUBLIC_API_URL?: string; EXPO_PUBLIC_ADMIN_FIXTURE?: string } };
 
@@ -10,6 +11,7 @@ const apiUrl = process.env.EXPO_PUBLIC_API_URL ??
 
 export default function App() {
   const [showAdmin, setShowAdmin] = useState(false);
+  const [fixtureTab, setFixtureTab] = useState<"maintenance" | "bookings" | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState<"loading" | "ok" | "error">("loading");
 
@@ -38,6 +40,10 @@ export default function App() {
     };
   }, [attempt]);
 
+  if (fixtureTab && process.env.EXPO_PUBLIC_ADMIN_FIXTURE === "1") {
+    return <AdminFixtureViews initialTab={fixtureTab} onBack={() => setFixtureTab(null)} />;
+  }
+
   if (showAdmin && process.env.EXPO_PUBLIC_ADMIN_FIXTURE === "1") {
     return <RoomCatalogue apiUrl={apiUrl} onBack={() => setShowAdmin(false)} />;
   }
@@ -51,6 +57,10 @@ export default function App() {
       </Text>
       {process.env.EXPO_PUBLIC_ADMIN_FIXTURE === "1" && status === "ok" &&
         <Button title="Room management (fixture)" onPress={() => setShowAdmin(true)} />}
+      {process.env.EXPO_PUBLIC_ADMIN_FIXTURE === "1" && <>
+        <Button title="Maintenance (fixture)" onPress={() => setFixtureTab("maintenance")} />
+        <Button title="Admin bookings (fixture)" onPress={() => setFixtureTab("bookings")} />
+      </>}
       <Button title="Kiểm tra lại" disabled={status === "loading"} onPress={() => {
         setStatus("loading");
         setAttempt(value => value + 1);
