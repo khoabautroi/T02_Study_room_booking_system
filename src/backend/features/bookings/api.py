@@ -1,11 +1,14 @@
 """StudySpace bookings. Authentication and roles come from UC-05."""
 
-from datetime import date
+from collections.abc import Callable
+from datetime import date, datetime
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, StrictInt
+from pymongo.database import Database
 
-from features.auth.api import current_user, require_admin, student_id
+from features.auth.api import User, current_user, require_admin, student_id
 
 from .service import (
     acquire,
@@ -25,6 +28,12 @@ def booking_clock():
     return server_time
 
 
+StudentId = Annotated[str, Depends(student_id)]
+Actor = Annotated[User, Depends(current_user)]
+Store = Annotated[Database, Depends(database)]
+Clock = Annotated[Callable[[], datetime], Depends(booking_clock)]
+
+
 class Interval(BaseModel):
     model_config = ConfigDict(extra="forbid")
     roomId: str
@@ -40,26 +49,22 @@ class Confirmation(BaseModel):
 
 
 @router.post("/hold", status_code=201)
-def hold(
-    body: Interval, owner=Depends(student_id), db=Depends(database), clock=Depends(booking_clock)
-):
+def hold(body: Interval, owner: StudentId, db: Store, clock: Clock):
     return acquire(db, owner, body.roomId, body.day, body.startHour, body.endHour, clock)
 
 
 @router.post("/confirm", status_code=201)
 def book(
     body: Confirmation,
-    owner=Depends(student_id),
-    db=Depends(database),
-    clock=Depends(booking_clock),
+    owner: StudentId,
+    db: Store,
+    clock: Clock,
 ):
     return confirm(db, owner, body.holdId, body.participantIds, clock)
 
 
 @router.get("/availability")
-def availability(
-    roomId: str, day: date, response: Response, db=Depends(database), clock=Depends(booking_clock)
-):
+def availability(roomId: str, day: date, response: Response, db: Store, clock: Clock):
     response.headers["Cache-Control"] = "no-store"
     return busy_hours(db, roomId, day, clock())
 
@@ -77,9 +82,9 @@ class BookingChanges(BaseModel):
 def edit(
     booking_id: str,
     body: BookingChanges,
-    actor=Depends(current_user),
-    db=Depends(database),
-    clock=Depends(booking_clock),
+    actor: Actor,
+    db: Store,
+    clock: Clock,
 ):
     changes = body.model_dump(exclude_unset=True)
     if not changes or None in changes.values():
@@ -88,14 +93,12 @@ def edit(
 
 
 @router.delete("/{booking_id}")
-def cancel(
-    booking_id: str, actor=Depends(current_user), db=Depends(database), clock=Depends(booking_clock)
-):
+def cancel(booking_id: str, actor: Actor, db: Store, clock: Clock):
     return cancel_booking(db, actor, booking_id, clock)
 
 
 @router.get("/notices", dependencies=[Depends(require_admin)])
-def notices(db=Depends(database)):
+def notices(db: Store):
     rows = db.booking_notices.find().sort("createdAt", -1)
     return [{"bookingId": row.pop("_id"), **row} for row in rows]
 
@@ -103,9 +106,9 @@ def notices(db=Depends(database)):
 @router.get("/mine")
 def mine(
     response: Response,
-    owner=Depends(student_id),
-    db=Depends(database),
-    clock=Depends(booking_clock),
+    owner: StudentId,
+    db: Store,
+    clock: Clock,
 ):
     response.headers["Cache-Control"] = "no-store"
     return my_bookings(db, owner, clock())
