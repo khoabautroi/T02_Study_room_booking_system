@@ -14,6 +14,7 @@ from .service import (
     confirm,
     database,
     edit_booking,
+    my_bookings,
     server_time,
 )
 
@@ -97,3 +98,14 @@ def cancel(
 def notices(db=Depends(database)):
     rows = db.booking_notices.find().sort("createdAt", -1)
     return [{"bookingId": row.pop("_id"), **row} for row in rows]
+
+
+@router.get("/mine")
+def mine(
+    response: Response,
+    owner=Depends(student_id),
+    db=Depends(database),
+    clock=Depends(booking_clock),
+):
+    response.headers["Cache-Control"] = "no-store"
+    return my_bookings(db, owner, clock())

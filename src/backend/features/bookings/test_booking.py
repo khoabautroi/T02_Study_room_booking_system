@@ -217,3 +217,32 @@ class Transactions(unittest.TestCase):
         result = self.http.get(notices, headers=self.login("L1")).json()
         self.assertEqual([n["bookingId"] for n in result], [url.split("/")[-1]])
         self.hold(B, self.now)
+
+    def test_personal_booking_history_and_in_progress(self):
+        self.reserve()
+        headers = self.login()
+        url = "/api/v1/bookings/mine"
+        self.assertEqual(
+            self.http.get(url, headers=self.login(B)).json(), {"current": [], "history": []}
+        )
+        self.assertEqual(self.http.get(url, headers=self.login("L1")).status_code, 403)
+
+        def mine():
+            return self.http.get(url, headers=headers).json()
+
+        self.assertTrue(mine()["current"][0]["editable"])
+        self.now = datetime(2026, 12, 12, 9, tzinfo=LOCAL)
+        self.assertTrue(mine()["current"][0]["lateCancellation"])
+        self.now += timedelta(hours=1)
+        self.assertFalse(mine()["current"][0]["editable"])
+        self.now += timedelta(hours=2)
+        self.assertEqual(mine()["current"], [])
+        self.assertEqual(mine()["history"][0]["ownerId"], A)
+
+    def test_cancelled_booking_in_history(self):
+        url = self.reserve()
+        headers = self.login()
+        self.assertEqual(self.http.delete(url, headers=headers).status_code, 200)
+        mine = self.http.get("/api/v1/bookings/mine", headers=headers).json()
+        self.assertEqual(mine["current"], [])
+        self.assertEqual(mine["history"][0]["status"], "cancelled")
