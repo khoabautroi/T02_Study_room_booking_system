@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button, Platform, Text, View } from "react-native";
 
+import { CancellationInbox } from "./src/features/bookings/CancellationInbox";
 import { MyBookings } from "./src/features/bookings/MyBookings";
 import { SignIn, type Session, type Destination } from "./src/features/auth/SignIn";
 
@@ -44,8 +45,8 @@ export default function App() {
   const renewSession = useCallback(() => {
     setSession(null);
     setScreen({screen: "Home"});
-    setPending({screen: "My Bookings"});
-  }, []);
+    setPending(screen);
+  }, [screen]);
 
   if (session?.user.role === "student" && screen.screen === "My Bookings") {
     return <MyBookings session={session} apiUrl={apiUrl} onExpired={renewSession}
@@ -67,6 +68,8 @@ export default function App() {
         <Text>Đã đăng nhập · {session.user.id} · {session.user.role}</Text>
         <Text>{screen.screen === "Admin" ? "Quản trị thư viện" :
           screen.screen === "My Bookings" ? "Lịch đặt của tôi" : "Trang chủ"}</Text>
+        {session.user.role === "admin" &&
+          <CancellationInbox session={session} apiUrl={apiUrl} onExpired={renewSession} />}
         {session.user.role === "student" &&
           <Button title="Lịch đặt của tôi" onPress={() => setScreen({screen: "My Bookings"})} />}
         <Button title="Đăng xuất" onPress={() => {
