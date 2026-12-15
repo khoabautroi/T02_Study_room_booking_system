@@ -165,3 +165,25 @@ class Transactions(unittest.TestCase):
         self.assertEqual(response.json()["ownerId"], A)
         self.assertEqual(sorted(s["_id"]["hour"].astimezone(LOCAL).hour for s in
                                 self.db.slots.find({"kind":"booking"})), [9,10])
+
+    def test_cancel_at_24_hours_and_retry(self):
+        url = self.reserve()
+        owner = self.login()
+        self.now = datetime(2026, 12, 11, 10, tzinfo=LOCAL)
+        self.assertEqual(self.http.delete(url, headers=self.login(B)).status_code, 403)
+        self.assertEqual(self.http.delete(url, headers=owner).status_code, 200)
+        self.assertEqual(self.http.delete(url, headers=owner).status_code, 409)
+        self.assertEqual(self.db.booking_notices.count_documents({}), 0)
+        self.hold(B, self.now)
+
+    def test_late_cancel_creates_one_admin_notice(self):
+        url = self.reserve()
+        owner = self.login()
+        self.now = datetime(2026, 12, 11, 10, 0, 1, tzinfo=LOCAL)
+        self.assertEqual(self.http.delete(url, headers=owner).status_code, 200)
+        self.assertEqual(self.db.slots.count_documents({}), 0)
+        notices = "/api/v1/bookings/notices"
+        self.assertEqual(self.http.get(notices, headers=owner).status_code, 403)
+        result = self.http.get(notices, headers=self.login("L1")).json()
+        self.assertEqual([n["bookingId"] for n in result], [url.split("/")[-1]])
+        self.hold(B, self.now)

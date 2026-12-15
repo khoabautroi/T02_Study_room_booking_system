@@ -9,14 +9,15 @@ from .service import DB_NAME, LOCAL, database
 def reset(db, day):
     if db.name != DB_NAME and not db.name.startswith("khoa_booking_test_"):
         raise ValueError("Reset is restricted to the isolated booking database")
+    collections = ("rooms", "slots", "accounts", "auth_codes", "holds", "bookings", "booking_notices")
     # Create collections outside a transaction for replica sets and Atlas.
-    for name in ("rooms", "slots", "accounts", "auth_codes", "holds", "bookings"):
+    for name in collections:
         if name not in db.list_collection_names():
             db.create_collection(name)
     students = [f"9900000{i}" for i in range(1, 6)]
 
     def write(session):
-        for name in ("rooms", "slots", "accounts", "auth_codes", "holds", "bookings"):
+        for name in collections:
             db[name].delete_many({}, session=session)
         db.rooms.insert_one({"_id": "R201", "floor": 2}, session=session)
         db.slots.insert_many([

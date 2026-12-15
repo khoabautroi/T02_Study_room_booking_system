@@ -4,8 +4,8 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, StrictInt
 
-from features.auth.api import current_user, student_id
-from .service import acquire, busy_hours, confirm, database, edit_booking, server_time
+from features.auth.api import current_user, require_admin, student_id
+from .service import acquire, busy_hours, cancel_booking, confirm, database, edit_booking, server_time
 
 router = APIRouter(prefix="/api/v1/bookings", tags=["bookings"])
 
@@ -59,3 +59,14 @@ def edit(booking_id: str, body: BookingChanges, actor=Depends(current_user),
     if not changes or None in changes.values():
         raise HTTPException(422, "Supply at least one non-null change")
     return edit_booking(db, actor, booking_id, changes, clock)
+
+@router.delete("/{booking_id}")
+def cancel(booking_id: str, actor=Depends(current_user), db=Depends(database),
+           clock=Depends(booking_clock)):
+    return cancel_booking(db, actor, booking_id, clock)
+
+
+@router.get("/notices", dependencies=[Depends(require_admin)])
+def notices(db=Depends(database)):
+    rows = db.booking_notices.find().sort("createdAt", -1)
+    return [{"bookingId": row.pop("_id"), **row} for row in rows]

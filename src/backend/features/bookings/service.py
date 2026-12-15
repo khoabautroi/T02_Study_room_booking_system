@@ -173,3 +173,23 @@ def edit_booking(db, actor, booking_id, changes, clock):
         return updated
 
     return transact_claim(db, write)
+
+
+def cancel_booking(db, actor, booking_id, clock):
+    def write(session):
+        now = clock()
+        booking = editable_booking(db, actor, booking_id, now, session)
+        release_hours(db, booking, session)
+        db.bookings.update_one({"_id": booking_id}, {"$set": {
+            "status": "cancelled", "cancelledAt": now}}, session=session)
+        start = booking["slots"][0]["hour"]
+        if actor.role == "student" and start - now < timedelta(hours=24):
+            db.booking_notices.insert_one({
+                "_id": booking_id, "kind": "lateCancellation", "roomId": booking["slots"][0]["room"],
+                "start": start, "end": booking["slots"][-1]["hour"] + timedelta(hours=1),
+                "createdAt": now,
+            }, session=session)
+        return {"bookingId": booking_id, "status": "cancelled"}
+
+    with db.client.start_session() as session:
+        return session.with_transaction(write)
