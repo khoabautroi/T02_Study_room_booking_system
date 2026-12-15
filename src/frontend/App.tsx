@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Button, Platform, Text, View } from "react-native";
 
+import { MyBookings } from "./src/features/bookings/MyBookings";
 import { SignIn, type Session, type Destination } from "./src/features/auth/SignIn";
 
 declare const process: { env: { EXPO_PUBLIC_API_URL?: string } };
@@ -40,6 +41,17 @@ export default function App() {
     };
   }, [attempt]);
 
+  const renewSession = useCallback(() => {
+    setSession(null);
+    setScreen({screen: "Home"});
+    setPending({screen: "My Bookings"});
+  }, []);
+
+  if (session?.user.role === "student" && screen.screen === "My Bookings") {
+    return <MyBookings session={session} apiUrl={apiUrl} onExpired={renewSession}
+      onBack={() => setScreen({screen: "Home"})} />;
+  }
+
   return (
     <View style={{ flex: 1, justifyContent: "center", padding: 24, gap: 16 }}>
       <Text style={{ fontSize: 24 }}>StudySpace</Text>
@@ -55,6 +67,8 @@ export default function App() {
         <Text>Đã đăng nhập · {session.user.id} · {session.user.role}</Text>
         <Text>{screen.screen === "Admin" ? "Quản trị thư viện" :
           screen.screen === "My Bookings" ? "Lịch đặt của tôi" : "Trang chủ"}</Text>
+        {session.user.role === "student" &&
+          <Button title="Lịch đặt của tôi" onPress={() => setScreen({screen: "My Bookings"})} />}
         <Button title="Đăng xuất" onPress={() => {
           setSession(null);
           setScreen({screen: "Home"});
