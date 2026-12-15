@@ -74,3 +74,10 @@ Với replica set ở 127.0.0.1, đặt cổng thực tế trước khi chạy. 
 $env:KHOA_LOCAL_TEST_PORT = '27017'
 python -m pytest -q features/auth features/bookings
 ```
+
+## Khoa · #8 · Lịch đặt của tôi trên Android
+
+1. Dùng API giữ và xác nhận ở trên để tạo một lượt đặt sắp tới cho 99000001. Từ src/frontend, chạy `npm ci`, đặt `$env:EXPO_PUBLIC_API_URL = 'http://10.0.2.2:8012'`, chạy `npx expo start` rồi nhấn **a**. Nếu vừa đăng nhập trong trang API, đợi hết thời gian gửi lại OTP của tài khoản.
+2. Chọn **Lịch đặt của tôi** và đăng nhập cùng tài khoản. Ứng dụng gọi `GET /api/v1/bookings/mine` với JWT của sinh viên. Máy chủ trả hai danh sách current và history của người tạo. Lịch đang diễn ra nằm ở current đến hết giờ nhưng chỉ lịch sắp tới có editable bằng true.
+3. Chỉnh sửa MSSV thứ tư thành 99000005, lưu và tải lại. Thử đổi sang giờ đã bị chiếm rồi xác nhận lịch ban đầu vẫn còn. Đăng nhập sinh viên khác để kiểm tra lịch này không xuất hiện trong tài khoản đó.
+4. Hủy một lịch sắp tới và kiểm tra nó chuyển sang **Lịch sử**. Khi còn dưới 24 giờ, ứng dụng hiển thị cảnh báo lúc xác nhận. Đăng nhập thủ thư và chọn **Cập nhật thông báo** để kiểm tra mã đặt, phòng và khung giờ. Hộp thư này đọc thông báo trong ứng dụng khi mở hoặc tải lại.
