@@ -1,39 +1,44 @@
 """Reset only Khoa's dedicated booking fixtures. Stop sandbox clients first."""
 import argparse
 from datetime import date, datetime, time
-from hashlib import sha256
-from secrets import token_urlsafe
+import os
 
 from .service import DB_NAME, LOCAL, database
 
 
 def reset(db, day):
+    if db.name != DB_NAME and not db.name.startswith("khoa_booking_test_"):
+        raise ValueError("Reset is restricted to the isolated booking database")
     # Create collections outside a transaction for replica sets and Atlas.
-    for name in ("rooms", "slots", "accounts", "holds", "bookings"):
+    for name in ("rooms", "slots", "accounts", "auth_codes", "holds", "bookings"):
         if name not in db.list_collection_names():
             db.create_collection(name)
-    tokens = {f"9900000{i}": token_urlsafe(32) for i in range(1, 6)}
+    students = [f"9900000{i}" for i in range(1, 6)]
 
     def write(session):
-        for name in ("rooms", "slots", "accounts", "holds", "bookings"):
+        for name in ("rooms", "slots", "accounts", "auth_codes", "holds", "bookings"):
             db[name].delete_many({}, session=session)
         db.rooms.insert_one({"_id": "R201", "floor": 2}, session=session)
         db.slots.insert_many([
             {"_id": {"room": "R201", "hour": datetime.combine(day, time(hour), LOCAL)},
              "kind": "free"} for hour in (10, 11)], session=session)
-        db.accounts.insert_many([{"_id": mssv, "tokenHash": sha256(token.encode()).hexdigest()}
-                                 for mssv, token in tokens.items()], session=session)
+        db.accounts.insert_many([
+            {"_id": sid, "studentId": sid, "role": "student",
+             "email": f"{sid}@student.hcmus.edu.vn"} for sid in students
+        ], session=session)
+        db.accounts.insert_one({"_id": "L1", "role": "admin", "email": "library@hcmus.edu.vn"},
+                               session=session)
 
     with db.client.start_session() as session:
         session.with_transaction(write)
-    return tokens
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=f"Reset fixtures and rotate test sessions in {DB_NAME}")
+    parser = argparse.ArgumentParser(description=f"Reset private fixtures in {DB_NAME}")
     parser.add_argument("--day", required=True, type=date.fromisoformat)
     parser.add_argument("--reset", required=True, action="store_true")
     args = parser.parse_args()
-    sessions = reset(database(), args.day)
-    for mssv in ("99000001", "99000002"):
-        print(f"{mssv} test bearer: {sessions[mssv]}")
+    if not os.getenv("KHOA_BOOKING_MONGO_URI"):
+        parser.error("Set KHOA_BOOKING_MONGO_URI to a dedicated test instance")
+    reset(database(), args.day)
+    print(f"R201 ready for {args.day} in {DB_NAME}")

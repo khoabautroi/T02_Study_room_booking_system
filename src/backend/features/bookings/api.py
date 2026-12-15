@@ -1,26 +1,13 @@
-"""Booking API enabled only in Khoa's isolated environment."""
+"""StudySpace bookings. Authentication and roles come from UC-05."""
 from datetime import date
-from hashlib import sha256
-from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, StrictInt
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, ConfigDict, StrictInt
 
+from features.auth.api import student_id
 from .service import acquire, confirm, database, server_time
 
-router = APIRouter(prefix="/api/v1/bookings")
-bearer = HTTPBearer(auto_error=False)
-
-
-def student(credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
-            db=Depends(database)):
-    if credentials:
-        digest = sha256(credentials.credentials.encode()).hexdigest()
-        account = db.accounts.find_one({"tokenHash": digest})
-        if account:
-            return account["_id"]
-    raise HTTPException(401, "A valid test student session is required")
+router = APIRouter(prefix="/api/v1/bookings", tags=["bookings"])
 
 
 def booking_clock():
@@ -28,6 +15,7 @@ def booking_clock():
 
 
 class Interval(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     roomId: str
     day: date
     startHour: StrictInt
@@ -35,15 +23,16 @@ class Interval(BaseModel):
 
 
 class Confirmation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     holdId: str
     participantIds: list[str]
 
 
 @router.post("/hold", status_code=201)
-def hold(body: Interval, owner=Depends(student), db=Depends(database), clock=Depends(booking_clock)):
+def hold(body: Interval, owner=Depends(student_id), db=Depends(database), clock=Depends(booking_clock)):
     return acquire(db, owner, body.roomId, body.day, body.startHour, body.endHour, clock)
 
 
 @router.post("/confirm", status_code=201)
-def book(body: Confirmation, owner=Depends(student), db=Depends(database), clock=Depends(booking_clock)):
+def book(body: Confirmation, owner=Depends(student_id), db=Depends(database), clock=Depends(booking_clock)):
     return confirm(db, owner, body.holdId, body.participantIds, clock)

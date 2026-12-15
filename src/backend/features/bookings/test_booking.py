@@ -1,6 +1,11 @@
 """Integration checks on a disposable database on a local MongoDB replica set."""
 import os
 import unittest
+from unittest.mock import patch
+from fastapi.testclient import TestClient
+from features.auth import api as auth
+from main import app
+from features.bookings.api import booking_clock, database
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from threading import Barrier
@@ -9,8 +14,8 @@ from uuid import uuid4
 from fastapi import HTTPException
 from pymongo import MongoClient
 
-from .seed import reset
-from .service import LOCAL, acquire, confirm, room_hours, valid_roster
+from features.bookings.seed import reset
+from features.bookings.service import LOCAL, acquire, confirm, room_hours, valid_roster
 
 NOW = datetime(2026, 12, 11, 9, tzinfo=LOCAL)
 DAY = (NOW + timedelta(days=1)).date()
@@ -40,7 +45,24 @@ class Transactions(unittest.TestCase):
         self.db = self.client["khoa_booking_test_" + uuid4().hex]
         self.addCleanup(self.client.close)
         self.addCleanup(self.client.drop_database, self.db.name)
-        self.tokens = reset(self.db, DAY)
+        reset(self.db, DAY)
+        self.now = NOW
+        app.dependency_overrides[database] = lambda: self.db
+        app.dependency_overrides[auth.database] = lambda: self.db
+        app.dependency_overrides[booking_clock] = lambda: (lambda: self.now)
+        self.addCleanup(app.dependency_overrides.clear)
+        self.enterContext(patch.dict(os.environ, AUTH_SECRET=uuid4().hex))
+        self.http = self.enterContext(TestClient(app))
+
+    def login(self, sid=A):
+        email = self.db.accounts.find_one({"_id": sid})["email"]
+        with patch.object(auth, "send") as inbox:
+            response = self.http.post("/api/v1/auth/request-otp", json={"email": email})
+            self.assertEqual(response.status_code, 202)
+            code = inbox.call_args.args[1]
+        response = self.http.post("/api/v1/auth/verify-otp", json={"email": email, "code": code})
+        self.assertEqual(response.status_code, 200)
+        return {"Authorization": "Bearer " + response.json()["accessToken"]}
 
     def hold(self, who=A, now=NOW):
         return acquire(self.db, who, "R201", DAY, 10, 12, lambda: now)["holdId"]
@@ -88,24 +110,17 @@ class Transactions(unittest.TestCase):
         self.assertEqual(self.db.slots.count_documents({"kind":"booking"}), 2)
 
     def test_http_booking(self):
-        from fastapi import FastAPI
-        from fastapi.testclient import TestClient
-        from .api import booking_clock, database, router
-
-        app = FastAPI()
-        app.include_router(router)
-        app.dependency_overrides[database] = lambda: self.db
-        app.dependency_overrides[booking_clock] = lambda: (lambda: NOW)
-        headers = {"Authorization": "Bearer " + self.tokens[A]}
+        headers = self.login()
+        client = self.http
         interval = {"roomId":"R201", "day":DAY.isoformat(), "startHour":10, "endHour":12}
-        with TestClient(app) as client:
-            url = "/api/v1/bookings/hold"
-            self.assertEqual(client.post(url, json=interval).status_code, 401)
-            invalid = dict(interval, startHour=10.5)
-            self.assertEqual(client.post(url, json=invalid, headers=headers).status_code, 422)
-            response = client.post(url, json=interval, headers=headers)
-            self.assertEqual(response.status_code, 201, response.text)
-            body = {"holdId":response.json()["holdId"], "participantIds":GROUP}
-            response = client.post("/api/v1/bookings/confirm", json=body, headers=headers)
-            self.assertEqual(response.status_code, 201, response.text)
-            self.assertEqual(response.json()["status"], "confirmed")
+        url = "/api/v1/bookings/hold"
+        self.assertEqual(client.post(url, json=interval, headers=self.login("L1")).status_code, 403)
+        self.assertEqual(client.post(url, json=interval).status_code, 401)
+        invalid = dict(interval, startHour=10.5)
+        self.assertEqual(client.post(url, json=invalid, headers=headers).status_code, 422)
+        response = client.post(url, json=interval, headers=headers)
+        self.assertEqual(response.status_code, 201, response.text)
+        body = {"holdId":response.json()["holdId"], "participantIds":GROUP}
+        response = client.post("/api/v1/bookings/confirm", json=body, headers=headers)
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()["status"], "confirmed")
