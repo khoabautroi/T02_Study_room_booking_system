@@ -8,7 +8,7 @@ import mongomock
 import pytest
 from fastapi import HTTPException
 
-from features.bookings.service import LOCAL, acquire, confirm
+from features.bookings.service import LOCAL, acquire, claim_hours, confirm
 
 NOW = datetime(2026, 12, 11, 9, tzinfo=LOCAL)
 DAY = (NOW + timedelta(days=1)).date()
@@ -57,3 +57,30 @@ def test_expired_hold_rejected_before_cleanup(db, elapsed_ms):
     assert db.holds.count_documents({"_id": claim["holdId"]}) == 1
     replacement = hold(db, B, now=now)
     assert db.slots.count_documents({"sourceId": replacement["holdId"]}) == 2
+
+
+@pytest.mark.parametrize("kind", ["hold", "booking", "maintenance"])
+def test_overlapping_first_hour_is_rejected(db, kind):
+    if kind == "maintenance":
+        key = {"room": "R201", "hour": datetime(2026, 12, 12, 10, tzinfo=LOCAL)}
+        claim_hours(db, [key], {"kind": kind, "sourceId": "maintenance-1"}, NOW, None)
+    else:
+        claim = hold(db)
+        if kind == "booking":
+            confirm(db, A, claim["holdId"], GROUP, lambda: NOW)
+    original = list(db.slots.find())
+    with pytest.raises(HTTPException) as error:
+        hold(db, B, now=NOW + timedelta(seconds=299))
+    assert error.value.status_code == 409
+    assert list(db.slots.find()) == original
+    assert db.holds.count_documents({"owner": B}) == 0
+
+
+@pytest.mark.parametrize(("start", "end"), [(9, 10), (12, 13)])
+def test_adjacent_intervals_can_both_be_confirmed(db, start, end):
+    first = hold(db)
+    confirm(db, A, first["holdId"], GROUP, lambda: NOW)
+    second = hold(db, B, start, end)
+    confirm(db, B, second["holdId"], GROUP, lambda: NOW)
+    assert db.bookings.count_documents({"status": "confirmed"}) == 2
+    assert db.slots.count_documents({"kind": "booking"}) == 3

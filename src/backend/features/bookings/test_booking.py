@@ -104,7 +104,7 @@ class Transactions(unittest.TestCase):
             self.assertEqual(self.db.holds.count_documents({}), 0)
 
     def test_race(self):
-        gate = Barrier(2)
+        gate = Barrier(2, timeout=10)
 
         def compete(who):
             gate.wait()
@@ -246,3 +246,44 @@ class Transactions(unittest.TestCase):
         mine = self.http.get("/api/v1/bookings/mine", headers=headers).json()
         self.assertEqual(mine["current"], [])
         self.assertEqual(mine["history"][0]["status"], "cancelled")
+
+    def test_partial_overlap_race_leaves_no_stranded_hour(self):
+        gate = Barrier(2, timeout=10)
+
+        def compete(owner, start):
+            gate.wait()
+            try:
+                held = acquire(self.db, owner, "R201", DAY, start, start + 2, lambda: NOW)
+                return confirm(self.db, owner, held["holdId"], GROUP, lambda: NOW)["bookingId"]
+            except HTTPException as exc:
+                self.assertEqual(exc.status_code, 409)
+                return None
+
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(compete, (A, B), (10, 11)))
+        self.assertEqual(results.count(None), 1)
+        winner = self.db.bookings.find_one()
+        self.assertIn(winner["_id"], results)
+        self.assertEqual(self.db.bookings.count_documents({}), 1)
+        self.assertEqual(self.db.holds.count_documents({}), 1)
+        self.assertEqual(self.db.slots.count_documents({"kind": "hold"}), 0)
+        start = 10 if winner["owner"] == A else 11
+        slots = list(self.db.slots.find({"kind": "booking"}))
+        self.assertEqual(
+            sorted(s["_id"]["hour"].astimezone(LOCAL).hour for s in slots), [start, start + 1]
+        )
+        self.assertEqual({s["sourceId"] for s in slots}, {winner["_id"]})
+
+    def test_confirmation_rolls_back_if_one_hour_changes_owner(self):
+        hold_id = self.hold()
+        self.db.slots.update_one(
+            {"_id.hour": datetime(2026, 12, 12, 11, tzinfo=LOCAL)},
+            {"$set": {"kind": "booking", "sourceId": "other"}},
+        )
+        before = list(self.db.slots.find().sort("_id.hour", 1))
+        with self.assertRaises(HTTPException) as error:
+            confirm(self.db, A, hold_id, GROUP, lambda: NOW)
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertEqual(self.db.bookings.count_documents({}), 0)
+        self.assertEqual(self.db.holds.find_one({"_id": hold_id})["state"], "active")
+        self.assertEqual(list(self.db.slots.find().sort("_id.hour", 1)), before)
