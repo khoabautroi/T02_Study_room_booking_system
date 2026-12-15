@@ -1,21 +1,22 @@
 """Integration checks on a disposable database on a local MongoDB replica set."""
+
 import os
 import unittest
-from unittest.mock import patch
-from fastapi.testclient import TestClient
-from features.auth import api as auth
-from main import app
-from features.bookings.api import booking_clock, database
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from threading import Barrier
+from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 from pymongo import MongoClient
 
+from features.auth import api as auth
+from features.bookings.api import booking_clock, database
 from features.bookings.seed import reset
 from features.bookings.service import LOCAL, acquire, confirm, room_hours, valid_roster
+from main import app
 
 NOW = datetime(2026, 12, 11, 9, tzinfo=LOCAL)
 DAY = (NOW + timedelta(days=1)).date()
@@ -25,22 +26,30 @@ GROUP = [A, B, C, D]
 
 class Rules(unittest.TestCase):
     def test_interval(self):
-        for day, start, end in [(DAY, 6, 8), (DAY, 16, 18), (DAY, 9, 9),
-                                (DAY + timedelta(days=7), 10, 11), (NOW.date(), 8, 9)]:
+        for day, start, end in [
+            (DAY, 6, 8),
+            (DAY, 16, 18),
+            (DAY, 9, 9),
+            (DAY + timedelta(days=7), 10, 11),
+            (NOW.date(), 8, 9),
+        ]:
             with self.subTest(day=day, start=start, end=end), self.assertRaises(HTTPException):
                 room_hours(day, start, end, NOW)
         self.assertEqual(len(room_hours(DAY, 7, 17, NOW)), 10)
 
     def test_roster(self):
-        for group in ([A,B,C], [A,B,C,D,A], [B,C,D,"99000005"], [A,B,C," "]):
+        for group in ([A, B, C], [A, B, C, D, A], [B, C, D, "99000005"], [A, B, C, " "]):
             with self.subTest(group=group), self.assertRaises(HTTPException):
                 valid_roster(A, group)
         valid_roster(A, GROUP)
 
 
+@unittest.skipUnless(
+    os.getenv("KHOA_LOCAL_TEST_PORT"), "Set KHOA_LOCAL_TEST_PORT for replica-set tests"
+)
 class Transactions(unittest.TestCase):
     def setUp(self):
-        port = int(os.getenv("KHOA_LOCAL_TEST_PORT", "27017"))
+        port = int(os.environ["KHOA_LOCAL_TEST_PORT"])
         self.client = MongoClient("127.0.0.1", port, tz_aware=True, serverSelectionTimeoutMS=4000)
         self.db = self.client["khoa_booking_test_" + uuid4().hex]
         self.addCleanup(self.client.close)
@@ -49,7 +58,7 @@ class Transactions(unittest.TestCase):
         self.now = NOW
         app.dependency_overrides[database] = lambda: self.db
         app.dependency_overrides[auth.database] = lambda: self.db
-        app.dependency_overrides[booking_clock] = lambda: (lambda: self.now)
+        app.dependency_overrides[booking_clock] = lambda: lambda: self.now
         self.addCleanup(app.dependency_overrides.clear)
         self.enterContext(patch.dict(os.environ, AUTH_SECRET=uuid4().hex))
         self.http = self.enterContext(TestClient(app))
@@ -86,16 +95,17 @@ class Transactions(unittest.TestCase):
         self.assertEqual(self.db.slots.count_documents({"sourceId": fresh}), 2)
 
     def test_partial_conflict_rolls_back(self):
-        second = {"room":"R201", "hour": datetime(2026,12,12,11,tzinfo=LOCAL)}
+        second = {"room": "R201", "hour": datetime(2026, 12, 12, 11, tzinfo=LOCAL)}
         for kind in ("maintenance", "booking"):
-            self.db.slots.update_one({"_id":second}, {"$set":{"kind":kind}})
+            self.db.slots.update_one({"_id": second}, {"$set": {"kind": kind}})
             with self.assertRaises(HTTPException):
                 self.hold()
-            self.assertEqual(self.db.slots.count_documents({"kind":"free"}), 1)
+            self.assertEqual(self.db.slots.count_documents({"kind": "free"}), 1)
             self.assertEqual(self.db.holds.count_documents({}), 0)
 
     def test_race(self):
         gate = Barrier(2)
+
         def compete(who):
             gate.wait()
             try:
@@ -104,15 +114,16 @@ class Transactions(unittest.TestCase):
                 return 201
             except HTTPException as exc:
                 return exc.status_code
+
         with ThreadPoolExecutor(2) as pool:
-            self.assertEqual(sorted(pool.map(compete, [A,B])), [201,409])
+            self.assertEqual(sorted(pool.map(compete, [A, B])), [201, 409])
         self.assertEqual(self.db.bookings.count_documents({}), 1)
-        self.assertEqual(self.db.slots.count_documents({"kind":"booking"}), 2)
+        self.assertEqual(self.db.slots.count_documents({"kind": "booking"}), 2)
 
     def test_http_booking(self):
         headers = self.login()
         client = self.http
-        interval = {"roomId":"R201", "day":DAY.isoformat(), "startHour":10, "endHour":12}
+        interval = {"roomId": "R201", "day": DAY.isoformat(), "startHour": 10, "endHour": 12}
         url = "/api/v1/bookings/hold"
         self.assertEqual(client.post(url, json=interval, headers=self.login("L1")).status_code, 403)
         self.assertEqual(client.post(url, json=interval).status_code, 401)
@@ -120,26 +131,34 @@ class Transactions(unittest.TestCase):
         self.assertEqual(client.post(url, json=invalid, headers=headers).status_code, 422)
         response = client.post(url, json=interval, headers=headers)
         self.assertEqual(response.status_code, 201, response.text)
-        body = {"holdId":response.json()["holdId"], "participantIds":GROUP}
+        body = {"holdId": response.json()["holdId"], "participantIds": GROUP}
         response = client.post("/api/v1/bookings/confirm", json=body, headers=headers)
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(response.json()["status"], "confirmed")
 
     def test_guest_schedule_tracks_expiry_booking_and_maintenance(self):
         def read():
-            result = self.http.get("/api/v1/bookings/availability", params={"roomId":"R201", "day":DAY})
+            result = self.http.get(
+                "/api/v1/bookings/availability", params={"roomId": "R201", "day": DAY}
+            )
             self.assertEqual(result.status_code, 200)
             return result.json()["busy"]
 
         self.assertEqual(read(), [])
         self.hold()
-        self.assertEqual(read(), [{"startHour":h, "endHour":h+1, "kind":"hold"} for h in (10,11)])
+        self.assertEqual(
+            read(), [{"startHour": h, "endHour": h + 1, "kind": "hold"} for h in (10, 11)]
+        )
         self.now += timedelta(minutes=5)
         self.assertEqual(read(), [])
         confirm(self.db, B, self.hold(B, self.now), GROUP, lambda: self.now)
-        self.db.slots.insert_one({"_id":{"room":"R201","hour":datetime(2026,12,12,12,tzinfo=LOCAL)},
-                                  "kind":"maintenance"})
-        self.assertEqual([slot["kind"] for slot in read()], ["booking","booking","maintenance"])
+        self.db.slots.insert_one(
+            {
+                "_id": {"room": "R201", "hour": datetime(2026, 12, 12, 12, tzinfo=LOCAL)},
+                "kind": "maintenance",
+            }
+        )
+        self.assertEqual([slot["kind"] for slot in read()], ["booking", "booking", "maintenance"])
 
     def reserve(self):
         result = confirm(self.db, A, self.hold(), GROUP, lambda: NOW)
@@ -153,18 +172,29 @@ class Transactions(unittest.TestCase):
         self.assertEqual(self.http.patch(url, headers=owner, json={"ownerId": B}).status_code, 422)
         self.assertEqual(self.http.patch(url, headers=owner, json=changes).status_code, 200)
         self.assertEqual(self.db.bookings.find_one()["participantIds"], changes["participantIds"])
-        self.db.slots.insert_one({"_id":{"room":"R201","hour":datetime(2026,12,12,12,tzinfo=LOCAL)},
-                                  "kind":"maintenance"})
+        self.db.slots.insert_one(
+            {
+                "_id": {"room": "R201", "hour": datetime(2026, 12, 12, 12, tzinfo=LOCAL)},
+                "kind": "maintenance",
+            }
+        )
         before = self.db.bookings.find_one()
-        response = self.http.patch(url, headers=owner, json={"endHour":13})
+        response = self.http.patch(url, headers=owner, json={"endHour": 13})
         self.assertEqual(response.status_code, 409)
         self.assertEqual(self.db.bookings.find_one(), before)
-        self.assertEqual(self.db.slots.count_documents({"sourceId":before["_id"]}), 2)
-        response = self.http.patch(url, headers=self.login("L1"), json={"startHour":9,"endHour":11})
+        self.assertEqual(self.db.slots.count_documents({"sourceId": before["_id"]}), 2)
+        response = self.http.patch(
+            url, headers=self.login("L1"), json={"startHour": 9, "endHour": 11}
+        )
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["ownerId"], A)
-        self.assertEqual(sorted(s["_id"]["hour"].astimezone(LOCAL).hour for s in
-                                self.db.slots.find({"kind":"booking"})), [9,10])
+        self.assertEqual(
+            sorted(
+                s["_id"]["hour"].astimezone(LOCAL).hour
+                for s in self.db.slots.find({"kind": "booking"})
+            ),
+            [9, 10],
+        )
 
     def test_cancel_at_24_hours_and_retry(self):
         url = self.reserve()

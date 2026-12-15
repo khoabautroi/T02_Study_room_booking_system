@@ -1,7 +1,8 @@
 """Reset only Khoa's dedicated booking fixtures. Stop sandbox clients first."""
+
 import argparse
-from datetime import date, datetime, time
 import os
+from datetime import date, datetime, time
 
 from .service import DB_NAME, LOCAL, database
 
@@ -9,7 +10,15 @@ from .service import DB_NAME, LOCAL, database
 def reset(db, day):
     if db.name != DB_NAME and not db.name.startswith("khoa_booking_test_"):
         raise ValueError("Reset is restricted to the isolated booking database")
-    collections = ("rooms", "slots", "accounts", "auth_codes", "holds", "bookings", "booking_notices")
+    collections = (
+        "rooms",
+        "slots",
+        "accounts",
+        "auth_codes",
+        "holds",
+        "bookings",
+        "booking_notices",
+    )
     # Create collections outside a transaction for replica sets and Atlas.
     for name in collections:
         if name not in db.list_collection_names():
@@ -20,15 +29,31 @@ def reset(db, day):
         for name in collections:
             db[name].delete_many({}, session=session)
         db.rooms.insert_one({"_id": "R201", "floor": 2}, session=session)
-        db.slots.insert_many([
-            {"_id": {"room": "R201", "hour": datetime.combine(day, time(hour), LOCAL)},
-             "kind": "free"} for hour in (10, 11)], session=session)
-        db.accounts.insert_many([
-            {"_id": sid, "studentId": sid, "role": "student",
-             "email": f"{sid}@student.hcmus.edu.vn"} for sid in students
-        ], session=session)
-        db.accounts.insert_one({"_id": "L1", "role": "admin", "email": "library@hcmus.edu.vn"},
-                               session=session)
+        db.slots.insert_many(
+            [
+                {
+                    "_id": {"room": "R201", "hour": datetime.combine(day, time(hour), LOCAL)},
+                    "kind": "free",
+                }
+                for hour in (10, 11)
+            ],
+            session=session,
+        )
+        db.accounts.insert_many(
+            [
+                {
+                    "_id": sid,
+                    "studentId": sid,
+                    "role": "student",
+                    "email": f"{sid}@student.hcmus.edu.vn",
+                }
+                for sid in students
+            ],
+            session=session,
+        )
+        db.accounts.insert_one(
+            {"_id": "L1", "role": "admin", "email": "library@hcmus.edu.vn"}, session=session
+        )
 
     with db.client.start_session() as session:
         session.with_transaction(write)
