@@ -12,9 +12,11 @@ from features.auth.api import User
 from features.bookings.service import (
     LOCAL,
     acquire,
+    busy_hours,
     cancel_booking,
     claim_hours,
     confirm,
+    edit_booking,
     my_bookings,
 )
 
@@ -154,3 +156,54 @@ def test_started_booking_cannot_be_cancelled(db, booking_id, seconds_after_start
     assert db.bookings.find_one()["status"] == "confirmed"
     assert db.slots.count_documents({"sourceId": booking_id}) == 2
     assert db.booking_notices.count_documents({}) == 0
+
+
+def test_public_availability_changes_at_expiry(db):
+    hold(db)
+    expiry = NOW + timedelta(minutes=5)
+    assert busy_hours(db, "R201", DAY, expiry - timedelta(milliseconds=1))["busy"] == [
+        {"startHour": 10, "endHour": 11, "kind": "hold"},
+        {"startHour": 11, "endHour": 12, "kind": "hold"},
+    ]
+    assert busy_hours(db, "R201", DAY, expiry)["busy"] == []
+
+
+def test_other_student_cannot_consume_hold(db):
+    claim = hold(db)
+    with pytest.raises(HTTPException) as error:
+        confirm(db, B, claim["holdId"], GROUP, lambda: NOW)
+    assert error.value.status_code == 404
+    assert db.holds.find_one()["state"] == "active"
+    assert db.bookings.count_documents({}) == 0
+
+
+def test_interval_already_started_during_hold(db):
+    start = datetime(2026, 12, 12, 10, tzinfo=LOCAL)
+    claim = hold(db, now=start - timedelta(minutes=1))
+    with pytest.raises(HTTPException) as error:
+        confirm(db, A, claim["holdId"], GROUP, lambda: start + timedelta(seconds=1))
+    assert error.value.status_code == 409
+    assert db.bookings.count_documents({}) == 0
+
+
+def test_unknown_booking_cannot_release_another_slot(db, booking_id):
+    with pytest.raises(HTTPException) as error:
+        cancel_booking(db, User(id=A, role="student"), "missing", lambda: NOW)
+    assert error.value.status_code == 404
+    assert db.slots.count_documents({"sourceId": booking_id}) == 2
+
+
+def test_move_releases_only_the_vacated_hour(db, booking_id):
+    owner = User(id=A, role="student")
+    changes = {"startHour": 11, "endHour": 13}
+    edit_booking(db, owner, booking_id, changes, lambda: NOW)
+    assert [s["startHour"] for s in busy_hours(db, "R201", DAY, NOW)["busy"]] == [11, 12]
+    hold(db, B, 10, 11)
+    assert db.slots.count_documents({"sourceId": booking_id}) == 2
+
+
+def test_invalid_room_preserves_original_booking(db, booking_id):
+    with pytest.raises(HTTPException) as error:
+        edit_booking(db, User(id=A, role="student"), booking_id, {"roomId": "missing"}, lambda: NOW)
+    assert error.value.status_code == 404
+    assert db.slots.count_documents({"sourceId": booking_id}) == 2
