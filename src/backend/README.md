@@ -25,3 +25,5 @@ features/
 ```
 
 The feature owner adds routers, schemas, services, repositories, and tests only when implementation starts. Requirements are documented in `../../SYSTEM_BLUEPRINT.md`.
+
+PA5: [Booking sandbox setup and tests](features/bookings/README.md).

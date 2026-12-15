@@ -1,0 +1,97 @@
+"""Isolated PA5 booking sandbox. Times in MongoDB are UTC."""
+import os
+from datetime import UTC, date, datetime, time, timedelta, timezone
+from functools import lru_cache
+from uuid import uuid4
+
+from fastapi import HTTPException
+from pymongo import MongoClient
+from pymongo.errors import DuplicateKeyError
+
+LOCAL = timezone(timedelta(hours=7))
+DB_NAME = "studyspace_pa5_khoa_bookings"
+
+
+@lru_cache
+def database():
+    return MongoClient(os.environ["KHOA_BOOKING_MONGO_URI"], tz_aware=True,
+                       serverSelectionTimeoutMS=5000)[DB_NAME]
+
+
+def server_time():
+    return datetime.now(UTC)
+
+
+def room_hours(day, start, end, now):
+    local = now.astimezone(LOCAL)
+    monday = local.date() - timedelta(days=local.weekday())
+    if not (monday <= day < monday + timedelta(days=7) and 7 <= start < end <= 17):
+        raise HTTPException(422, "Choose whole hours from 07:00 to 17:00 in the current week")
+    first = datetime.combine(day, time(start), LOCAL)
+    if first < local:
+        raise HTTPException(422, "The booking interval has started")
+    return [first + timedelta(hours=i) for i in range(end - start)]
+
+
+def valid_roster(owner, students):
+    if (len(students) < 4 or owner not in students or len(set(students)) != len(students)
+            or any(not s or s != s.strip() for s in students)):
+        raise HTTPException(422, "Enter four or more distinct MSSVs including the booking creator")
+
+
+def acquire(db, owner, room, day, start, end, clock=server_time):
+    hold_id = uuid4().hex
+
+    def write(session):
+        now = clock()
+        hours = room_hours(day, start, end, now)
+        if not db.rooms.find_one({"_id": room}, session=session):
+            raise HTTPException(404, "Unknown room")
+        expires = now + timedelta(minutes=5)
+        keys = []
+        for hour in hours:
+            key = {"room": room, "hour": hour}
+            keys.append(key)
+            db.slots.update_one(
+                {"_id": key, "$or": [{"kind": "free"},
+                 {"kind": "hold", "expiresAt": {"$lte": now}}]},
+                {"$set": {"kind": "hold", "sourceId": hold_id, "expiresAt": expires}},
+                upsert=True, session=session)
+        db.holds.insert_one({"_id": hold_id, "owner": owner, "slots": keys,
+                             "expiresAt": expires, "state": "active"}, session=session)
+        return {"holdId": hold_id, "expiresAt": expires}
+
+    try:
+        with db.client.start_session() as session:
+            return session.with_transaction(write)
+    except DuplicateKeyError:
+        raise HTTPException(409, "Room unavailable for this interval") from None
+
+
+def confirm(db, owner, hold_id, students, clock=server_time):
+    valid_roster(owner, students)
+    booking_id = uuid4().hex
+
+    def write(session):
+        now = clock()
+        hold = db.holds.find_one({"_id": hold_id, "owner": owner}, session=session)
+        if not hold:
+            raise HTTPException(404, "Hold not found")
+        if hold["state"] != "active" or now >= hold["expiresAt"]:
+            raise HTTPException(409, "Hold expired or already consumed")
+        slots = hold["slots"]
+        if slots[0]["hour"] < now:
+            raise HTTPException(409, "The booking interval has started")
+        result = db.slots.update_many(
+            {"_id": {"$in": slots}, "kind": "hold", "sourceId": hold_id},
+            {"$set": {"kind": "booking", "sourceId": booking_id}, "$unset": {"expiresAt": ""}},
+            session=session)
+        if result.matched_count != len(slots):
+            raise HTTPException(409, "Hold no longer owns every hour")
+        db.bookings.insert_one({"_id": booking_id, "owner": owner, "participantIds": students,
+                                "slots": slots, "status": "confirmed"}, session=session)
+        db.holds.update_one({"_id": hold_id}, {"$set": {"state": "consumed"}}, session=session)
+        return {"bookingId": booking_id, "status": "confirmed"}
+
+    with db.client.start_session() as session:
+        return session.with_transaction(write)
