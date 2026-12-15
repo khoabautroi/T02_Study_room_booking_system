@@ -1,39 +1,76 @@
-# Booking thử nghiệm của Khoa · PA5 ngày 12–13/12
+# PA5 · Booking API cho tìm phòng và quản trị
 
-API FastAPI dùng giao dịch MongoDB để giữ hoặc xác nhận toàn bộ khoảng giờ. Mỗi phòng/giờ có đúng một khóa trong collection slots. Một giờ đã đặt, đang bảo trì hoặc đang được người khác giữ sẽ khiến toàn bộ yêu cầu giữ chỗ thất bại. Khi xác nhận, máy chủ kiểm tra người giữ, hạn 5 phút, danh sách MSSV và quyền sở hữu từng giờ trước khi chuyển tất cả sang booking.
+Tất cả đường dẫn dưới đây dùng tiền tố `/api/v1/bookings`. Xem [hướng dẫn đăng nhập](../../../../docs/pa5/auth.md) để lấy `accessToken`. Trừ truy vấn giờ bận, các lệnh đều dùng `Authorization: Bearer <accessToken>`. Máy chủ lấy MSSV và vai trò từ phiên đăng nhập.
 
-## Chạy trên Atlas riêng
+## Triết · #10 · Tra giờ bận
 
-Dùng cluster thử hỗ trợ transaction và tài khoản chỉ có quyền readWrite trên database **studyspace_pa5_khoa_bookings**. Chương trình chọn cố định database này. Chỉ đặt biến môi trường cho cửa sổ backend booking. App và backend của PR #12 có thể tiếp tục chạy ở thư mục và cổng cũ.
+Gọi `GET /api/v1/bookings/availability?roomId=R201&day=2026-12-18`. Ví dụ phản hồi 200 khi R201 đang được giữ từ 10 đến 12 giờ:
 
-Trong PowerShell tại src/backend, tạo môi trường và cài thư viện:
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\python -m pip install -r requirements.txt
-$env:KHOA_BOOKING_MONGO_URI = [Net.NetworkCredential]::new('', (Read-Host 'MongoDB URI riêng' -AsSecureString)).Password
+```json
+{"roomId":"R201","day":"2026-12-18","busy":[
+  {"startHour":10,"endHour":11,"kind":"hold"},
+  {"startHour":11,"endHour":12,"kind":"hold"}
+]}
 ```
 
-Dừng các lượt thử booking trước khi reset. Lệnh dưới **xóa dữ liệu cũ trong năm collection rooms, slots, accounts, holds và bookings của database riêng**, tạo R201 với hai giờ 10–11 và 11–12, tạo năm MSSV giả và cấp lại token thử A/B. Chọn ngày tương lai trong tuần hiện tại hoặc hôm nay trước 10 giờ, theo UTC+7. Để tái hiện ngày lịch sử 12/12/2026, dùng bộ test có đồng hồ cố định ở phần sau.
+- Mỗi phần tử là một giờ bận, theo UTC+7. Các giá trị kind gồm hold, booking và maintenance. Hold hết hạn biến mất ngay lúc hết hạn. Danh sách rỗng nghĩa là phòng chưa bị chiếm trong khung mở cửa 07–17 giờ hôm đó. Phòng chưa đăng ký trả 404.
+- Loại phòng nếu có giờ thỏa `slot.startHour < endHour && startHour < slot.endHour`. Lịch 12–13 không chồng lên lịch 10–12. Đọc lại sau khi đăng nhập hoặc thay đổi lịch. Chỉ yêu cầu giữ thành công mới bảo đảm chỗ.
+- Dùng ngày YYYY-MM-DD và giờ nguyên. Thay ngày mẫu bằng một ngày còn hiệu lực trong tuần hiện tại từ thứ Hai đến Chủ nhật. Dữ liệu đặt phòng lưu theo UTC.
 
-```powershell
-$day = Read-Host 'Ngày thử dạng YYYY-MM-DD'
-.\.venv\Scripts\python -m features.bookings.seed --day $day --reset
-.\.venv\Scripts\python -m uvicorn main:app --host 127.0.0.1 --port 8012
+## Giữ và xác nhận · UC-03
+
+1. Sinh viên A đăng nhập và gọi `POST /hold` với `{"roomId":"R201","day":"2026-12-18","startHour":10,"endHour":12}`. Phản hồi 201 có `holdId` và `expiresAt` (UTC).
+2. Trong vòng 5 phút, cùng sinh viên gọi `POST /confirm` với `{"holdId":"<holdId>","participantIds":["99000001","99000002","99000003","99000004"]}`. Phản hồi 201 có dạng `{"bookingId":"<id>","status":"confirmed"}`. Lưu mã này cho các lệnh sau.
+
+## Gia Huy · #11 · Sửa và hủy
+
+Chủ booking và quản trị viên có thể sửa hoặc hủy booking đã xác nhận trước giờ bắt đầu. Khi tích hợp màn hình quản trị, chuyển room thành roomId, date thành day, roster thành participantIds và giờ dạng 10:00 thành startHour bằng 10. Chỉ chuyển sau khi đã kiểm tra phút bằng 00. Giữ nguyên MSSV chủ booking khi quản trị sửa thay.
+
+Gọi `PATCH /api/v1/bookings/<id>` với một hay nhiều trường cần đổi. Ví dụ đổi giờ và người thứ tư:
+
+```json
+{"startHour":11,"endHour":13,"participantIds":["99000001","99000002","99000003","99000005"]}
 ```
 
-Mở http://127.0.0.1:8012/docs, bấm **Authorize**, dùng bearer token thử của A (99000001). Các token chỉ dùng trong môi trường riêng cho đến khi ghép phần đăng nhập của nhóm. Giữ URI và token ở máy cá nhân.
+Phản hồi 200 khi lịch mới còn trống:
 
-1. Gọi **POST /api/v1/bookings/hold** với `{"roomId":"R201","day":"YYYY-MM-DD","startHour":10,"endHour":12}`. Thay ngày bằng ngày đã chọn. Kết quả 201 có holdId và expiresAt. Dùng B yêu cầu lại cùng khoảng khi hold còn hạn sẽ nhận 409.
-2. Dùng A gọi **POST /api/v1/bookings/confirm** trước expiresAt với `{"holdId":"<holdId vừa nhận>","participantIds":["99000001","99000002","99000003","99000004"]}`. Kết quả 201 có bookingId và trạng thái confirmed. Danh sách không hợp lệ trả 422, hold của người khác trả 404, hold hết hạn hoặc đã dùng trả 409.
-
-## Chạy lại các ca ngày 12–13
-
-Khởi động một MongoDB replica set riêng tại localhost. Bộ test chỉ dùng địa chỉ loopback, tạo database ngẫu nhiên cho mỗi ca tích hợp rồi dọn database đó. Không cần biến URI Atlas. Nếu dùng cổng khác 27017, đặt KHOA_LOCAL_TEST_PORT bằng cổng đang dùng.
-
-```powershell
-.\.venv\Scripts\python -m pip install -r requirements-test.txt
-.\.venv\Scripts\python -m unittest -v features.bookings.test_booking
+```json
+{"bookingId":"<id>","roomId":"R201","day":"2026-12-18","startHour":11,"endHour":13,
+ "participantIds":["99000001","99000002","99000003","99000005"],"ownerId":"99000001","status":"confirmed"}
 ```
 
-Đồng hồ test đặt ở 09:00 ngày 11/12/2026 (UTC+7), phòng R201 ngày 12/12. Bộ test kiểm tra hai người cùng đặt, giữ toàn bộ hoặc hoàn tác khi giờ sau bận, xác nhận trước và đúng hạn, lấy lại hold hết hạn, quyền sở hữu, danh sách MSSV, ngày/giờ và luồng HTTP.
+- Có thể thay roomId hoặc day. Máy chủ kiểm tra toàn bộ lịch mới trong cùng giao dịch. Khi có xung đột, toàn bộ lịch cũ được giữ lại.
+- Sau khi người dùng xác nhận hủy, gọi `DELETE /api/v1/bookings/<id>` với phần thân trống. Phản hồi 200 là `{"bookingId":"<id>","status":"cancelled"}`. Tra lại giờ bận sẽ thấy các giờ vừa được giải phóng.
+- Quản trị viên gọi `GET /api/v1/bookings/notices` để đọc hộp thông báo trong ứng dụng. Khi sinh viên hủy trước giờ bắt đầu dưới 24 giờ, một thông báo lateCancellation có bookingId, roomId, start, end và createdAt được ghi cùng giao dịch. Các mốc trả về theo UTC. Hủy đúng 24 giờ đi theo luồng thông thường.
+- 401 yêu cầu đăng nhập lại, 403 thiếu quyền, 404 thiếu tài nguyên hoặc hold thuộc người khác, 409 xung đột hoặc lượt đã hết hiệu lực, 422 dữ liệu sai. Đọc trường detail để hiện lỗi.
+
+## Thử trên máy riêng
+
+Chạy từ src/backend với Python 3.12, MongoDB replica set riêng (hoặc Atlas riêng) và hộp thư SMTP thử cục bộ có thể xem mã OTP. Database dùng chung khi triển khai lấy từ AUTH_MONGO_URI và AUTH_DB. Biến KHOA_BOOKING_MONGO_URI chỉ dành cho thử nghiệm riêng, bỏ biến này ở môi trường ghép nhóm.
+
+Lệnh reset dưới đây thay thế dữ liệu rooms, slots, holds, bookings, booking_notices, accounts và auth_codes **chỉ trong studyspace_pa5_khoa_bookings**. Dừng các lượt thử trên database riêng trước khi chạy. Điền đúng cổng SMTP thử, ví dụ 1025.
+
+```powershell
+python -m pip install -r requirements-test.txt
+$env:KHOA_BOOKING_MONGO_URI = [Net.NetworkCredential]::new('', (Read-Host 'URI MongoDB riêng' -AsSecureString)).Password
+$env:AUTH_MONGO_URI = $env:KHOA_BOOKING_MONGO_URI
+$env:AUTH_DB = 'studyspace_pa5_khoa_bookings'
+$env:AUTH_SECRET = python -c "import secrets; print(secrets.token_hex(32))"
+$env:SMTP_HOST = '127.0.0.1'
+$env:SMTP_PORT = '1025'
+$env:SMTP_FROM = 'studyspace@example.test'
+$day = Read-Host 'Ngày trong tuần hiện tại, YYYY-MM-DD'
+python -m features.bookings.seed --day $day --reset
+python -m uvicorn main:app --host 127.0.0.1 --port 8012
+```
+
+Mở http://127.0.0.1:8012/docs. Dùng OTP của 99000001@student.hcmus.edu.vn hoặc library@hcmus.edu.vn từ hộp thư thử, sau đó bấm Authorize và nhập JWT. Bộ dữ liệu có sinh viên 99000001 đến 99000005 và phòng R201. Khi thử trên Android Emulator, đặt EXPO_PUBLIC_API_URL thành http://10.0.2.2:8012.
+
+## Kiểm thử tự động
+
+Với replica set ở 127.0.0.1, đặt cổng thực tế trước khi chạy. Bộ test tạo database tên ngẫu nhiên rồi tự dọn. Các ca tích hợp được bỏ qua nếu thiếu cổng. OTP thử đi qua bộ thu trong test.
+
+```powershell
+$env:KHOA_LOCAL_TEST_PORT = '27017'
+python -m pytest -q features/auth features/bookings
+```
