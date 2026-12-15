@@ -8,7 +8,15 @@ import mongomock
 import pytest
 from fastapi import HTTPException
 
-from features.bookings.service import LOCAL, acquire, claim_hours, confirm
+from features.auth.api import User
+from features.bookings.service import (
+    LOCAL,
+    acquire,
+    cancel_booking,
+    claim_hours,
+    confirm,
+    my_bookings,
+)
 
 NOW = datetime(2026, 12, 11, 9, tzinfo=LOCAL)
 DAY = (NOW + timedelta(days=1)).date()
@@ -84,3 +92,65 @@ def test_adjacent_intervals_can_both_be_confirmed(db, start, end):
     confirm(db, B, second["holdId"], GROUP, lambda: NOW)
     assert db.bookings.count_documents({"status": "confirmed"}) == 2
     assert db.slots.count_documents({"kind": "booking"}) == 3
+
+
+@pytest.fixture
+def booking_id(db):
+    slots = [
+        {"room": "R201", "hour": datetime(2026, 12, 12, hour, tzinfo=LOCAL)} for hour in (10, 11)
+    ]
+    db.bookings.insert_one(
+        {"_id": "BK-A", "owner": A, "slots": slots, "participantIds": GROUP, "status": "confirmed"}
+    )
+    db.slots.insert_many([{"_id": key, "kind": "booking", "sourceId": "BK-A"} for key in slots])
+    return "BK-A"
+
+
+@pytest.mark.parametrize(
+    ("seconds_before", "role", "expect_notice"),
+    [
+        (86401, "student", False),
+        (86400, "student", False),
+        (86399, "student", True),
+        (1, "student", True),
+        (86399, "admin", False),
+    ],
+)
+def test_release_and_notice_at_cancellation_boundary(
+    db, booking_id, seconds_before, role, expect_notice
+):
+    start = datetime(2026, 12, 12, 10, tzinfo=LOCAL)
+    now = start - timedelta(seconds=seconds_before)
+    actor = User(id=A if role == "student" else "L1", role=role)
+    if role == "student":
+        current = my_bookings(db, A, now)["current"]
+        assert current[0]["lateCancellation"] is expect_notice
+    result = cancel_booking(db, actor, booking_id, lambda: now)
+    assert result["status"] == "cancelled"
+    assert db.slots.count_documents({}) == 0
+    assert db.bookings.find_one()["cancelledAt"] == now
+    assert db.booking_notices.count_documents({}) == int(expect_notice)
+    if expect_notice:
+        assert db.booking_notices.find_one() == {
+            "_id": booking_id,
+            "kind": "lateCancellation",
+            "roomId": "R201",
+            "start": start,
+            "end": start + timedelta(hours=2),
+            "createdAt": now,
+        }
+    with pytest.raises(HTTPException) as error:
+        cancel_booking(db, actor, booking_id, lambda: now)
+    assert error.value.status_code == 409
+    assert db.booking_notices.count_documents({}) == int(expect_notice)
+
+
+@pytest.mark.parametrize("seconds_after_start", [0, 1])
+def test_started_booking_cannot_be_cancelled(db, booking_id, seconds_after_start):
+    now = datetime(2026, 12, 12, 10, tzinfo=LOCAL) + timedelta(seconds=seconds_after_start)
+    with pytest.raises(HTTPException) as error:
+        cancel_booking(db, User(id=A, role="student"), booking_id, lambda: now)
+    assert error.value.status_code == 409
+    assert db.bookings.find_one()["status"] == "confirmed"
+    assert db.slots.count_documents({"sourceId": booking_id}) == 2
+    assert db.booking_notices.count_documents({}) == 0
