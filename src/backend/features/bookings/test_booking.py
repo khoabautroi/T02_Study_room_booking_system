@@ -124,3 +124,19 @@ class Transactions(unittest.TestCase):
         response = client.post("/api/v1/bookings/confirm", json=body, headers=headers)
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(response.json()["status"], "confirmed")
+
+    def test_guest_schedule_tracks_expiry_booking_and_maintenance(self):
+        def read():
+            result = self.http.get("/api/v1/bookings/availability", params={"roomId":"R201", "day":DAY})
+            self.assertEqual(result.status_code, 200)
+            return result.json()["busy"]
+
+        self.assertEqual(read(), [])
+        self.hold()
+        self.assertEqual(read(), [{"startHour":h, "endHour":h+1, "kind":"hold"} for h in (10,11)])
+        self.now += timedelta(minutes=5)
+        self.assertEqual(read(), [])
+        confirm(self.db, B, self.hold(B, self.now), GROUP, lambda: self.now)
+        self.db.slots.insert_one({"_id":{"room":"R201","hour":datetime(2026,12,12,12,tzinfo=LOCAL)},
+                                  "kind":"maintenance"})
+        self.assertEqual([slot["kind"] for slot in read()], ["booking","booking","maintenance"])

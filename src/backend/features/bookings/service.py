@@ -43,6 +43,25 @@ def valid_roster(owner, students):
         raise HTTPException(422, "Enter four or more distinct MSSVs including the booking creator")
 
 
+def busy_hours(db, room, day, now):
+    if not db.rooms.find_one({"_id": room}, {"_id": 1}):
+        raise HTTPException(404, "Unknown room")
+    start = datetime.combine(day, time(7), LOCAL)
+    keys = [{"room": room, "hour": start + timedelta(hours=i)} for i in range(10)]
+    rows = db.slots.find(
+        {"_id": {"$in": keys}, "$or": [
+            {"kind": {"$in": ["booking", "maintenance"]}},
+            {"kind": "hold", "expiresAt": {"$gt": now}},
+        ]},
+        {"_id": 1, "kind": 1},
+    ).sort("_id.hour", 1)
+    busy = []
+    for row in rows:
+        hour = row["_id"]["hour"].astimezone(LOCAL).hour
+        busy.append({"startHour": hour, "endHour": hour + 1, "kind": row["kind"]})
+    return {"roomId": room, "day": day, "busy": busy}
+
+
 def acquire(db, owner, room, day, start, end, clock=server_time):
     hold_id = uuid4().hex
 

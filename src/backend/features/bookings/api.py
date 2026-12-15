@@ -1,11 +1,11 @@
 """StudySpace bookings. Authentication and roles come from UC-05."""
 from datetime import date
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, ConfigDict, StrictInt
 
 from features.auth.api import student_id
-from .service import acquire, confirm, database, server_time
+from .service import acquire, busy_hours, confirm, database, server_time
 
 router = APIRouter(prefix="/api/v1/bookings", tags=["bookings"])
 
@@ -36,3 +36,9 @@ def hold(body: Interval, owner=Depends(student_id), db=Depends(database), clock=
 @router.post("/confirm", status_code=201)
 def book(body: Confirmation, owner=Depends(student_id), db=Depends(database), clock=Depends(booking_clock)):
     return confirm(db, owner, body.holdId, body.participantIds, clock)
+
+@router.get("/availability")
+def availability(roomId: str, day: date, response: Response, db=Depends(database),
+                 clock=Depends(booking_clock)):
+    response.headers["Cache-Control"] = "no-store"
+    return busy_hours(db, roomId, day, clock())
