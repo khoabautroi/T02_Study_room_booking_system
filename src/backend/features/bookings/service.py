@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from pymongo import MongoClient
 from pymongo.errors import DuplicateKeyError
 
-from features.auth.api import database as shared_database
+from features.auth.api import check_owner, database as shared_database
 
 LOCAL = timezone(timedelta(hours=7))
 DB_NAME = "studyspace_pa5_khoa_bookings"
@@ -62,6 +62,26 @@ def busy_hours(db, room, day, now):
     return {"roomId": room, "day": day, "busy": busy}
 
 
+def claim_hours(db, keys, values, now, session):
+    update = {"$set": values}
+    if "expiresAt" not in values:
+        update["$unset"] = {"expiresAt": ""}
+    for key in keys:
+        db.slots.update_one(
+            {"_id": key, "$or": [{"kind": "free"},
+             {"kind": "hold", "expiresAt": {"$lte": now}}]},
+            update,
+            upsert=True, session=session)
+
+
+def transact_claim(db, write):
+    try:
+        with db.client.start_session() as session:
+            return session.with_transaction(write)
+    except DuplicateKeyError:
+        raise HTTPException(409, "Room unavailable for this interval") from None
+
+
 def acquire(db, owner, room, day, start, end, clock=server_time):
     hold_id = uuid4().hex
 
@@ -71,24 +91,14 @@ def acquire(db, owner, room, day, start, end, clock=server_time):
         if not db.rooms.find_one({"_id": room}, session=session):
             raise HTTPException(404, "Unknown room")
         expires = now + timedelta(minutes=5)
-        keys = []
-        for hour in hours:
-            key = {"room": room, "hour": hour}
-            keys.append(key)
-            db.slots.update_one(
-                {"_id": key, "$or": [{"kind": "free"},
-                 {"kind": "hold", "expiresAt": {"$lte": now}}]},
-                {"$set": {"kind": "hold", "sourceId": hold_id, "expiresAt": expires}},
-                upsert=True, session=session)
+        keys = [{"room": room, "hour": hour} for hour in hours]
+        claim_hours(db, keys, {"kind": "hold", "sourceId": hold_id, "expiresAt": expires},
+                    now, session)
         db.holds.insert_one({"_id": hold_id, "owner": owner, "slots": keys,
                              "expiresAt": expires, "state": "active"}, session=session)
         return {"holdId": hold_id, "expiresAt": expires}
 
-    try:
-        with db.client.start_session() as session:
-            return session.with_transaction(write)
-    except DuplicateKeyError:
-        raise HTTPException(409, "Room unavailable for this interval") from None
+    return transact_claim(db, write)
 
 
 def confirm(db, owner, hold_id, students, clock=server_time):
@@ -118,3 +128,48 @@ def confirm(db, owner, hold_id, students, clock=server_time):
 
     with db.client.start_session() as session:
         return session.with_transaction(write)
+
+def booking_view(record):
+    slots = record["slots"]
+    first = slots[0]["hour"].astimezone(LOCAL)
+    return {"bookingId": record["_id"], "roomId": slots[0]["room"],
+            "day": first.date(), "startHour": first.hour, "endHour": first.hour + len(slots),
+            "participantIds": record["participantIds"], "ownerId": record["owner"],
+            "status": record["status"]}
+
+
+def editable_booking(db, actor, booking_id, now, session):
+    record = db.bookings.find_one({"_id": booking_id}, session=session)
+    if not record:
+        raise HTTPException(404, "Unknown booking")
+    check_owner(actor, record["owner"])
+    if record["status"] != "confirmed" or record["slots"][0]["hour"] <= now:
+        raise HTTPException(409, "Only upcoming confirmed bookings may change")
+    return record
+
+
+def release_hours(db, booking, session):
+    result = db.slots.delete_many({"_id": {"$in": booking["slots"]},
+                                   "kind": "booking", "sourceId": booking["_id"]}, session=session)
+    if result.deleted_count != len(booking["slots"]):
+        raise HTTPException(409, "Booking no longer owns every hour")
+
+
+def edit_booking(db, actor, booking_id, changes, clock):
+    def write(session):
+        now = clock()
+        old = editable_booking(db, actor, booking_id, now, session)
+        updated = {**booking_view(old), **changes}
+        valid_roster(old["owner"], updated["participantIds"])
+        hours = room_hours(updated["day"], updated["startHour"], updated["endHour"], now)
+        keys = [{"room": updated["roomId"], "hour": hour} for hour in hours]
+        if keys != old["slots"]:
+            if not db.rooms.find_one({"_id": updated["roomId"]}, session=session):
+                raise HTTPException(404, "Unknown room")
+            release_hours(db, old, session)
+            claim_hours(db, keys, {"kind": "booking", "sourceId": booking_id}, now, session)
+        db.bookings.update_one({"_id": booking_id}, {"$set": {
+            "participantIds": updated["participantIds"], "slots": keys}}, session=session)
+        return updated
+
+    return transact_claim(db, write)

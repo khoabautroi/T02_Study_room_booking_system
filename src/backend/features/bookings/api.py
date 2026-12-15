@@ -1,11 +1,11 @@
 """StudySpace bookings. Authentication and roles come from UC-05."""
 from datetime import date
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, StrictInt
 
-from features.auth.api import student_id
-from .service import acquire, busy_hours, confirm, database, server_time
+from features.auth.api import current_user, student_id
+from .service import acquire, busy_hours, confirm, database, edit_booking, server_time
 
 router = APIRouter(prefix="/api/v1/bookings", tags=["bookings"])
 
@@ -42,3 +42,20 @@ def availability(roomId: str, day: date, response: Response, db=Depends(database
                  clock=Depends(booking_clock)):
     response.headers["Cache-Control"] = "no-store"
     return busy_hours(db, roomId, day, clock())
+
+class BookingChanges(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    roomId: str | None = None
+    day: date | None = None
+    startHour: StrictInt | None = None
+    endHour: StrictInt | None = None
+    participantIds: list[str] | None = None
+
+
+@router.patch("/{booking_id}")
+def edit(booking_id: str, body: BookingChanges, actor=Depends(current_user),
+         db=Depends(database), clock=Depends(booking_clock)):
+    changes = body.model_dump(exclude_unset=True)
+    if not changes or None in changes.values():
+        raise HTTPException(422, "Supply at least one non-null change")
+    return edit_booking(db, actor, booking_id, changes, clock)

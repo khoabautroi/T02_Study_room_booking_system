@@ -140,3 +140,28 @@ class Transactions(unittest.TestCase):
         self.db.slots.insert_one({"_id":{"room":"R201","hour":datetime(2026,12,12,12,tzinfo=LOCAL)},
                                   "kind":"maintenance"})
         self.assertEqual([slot["kind"] for slot in read()], ["booking","booking","maintenance"])
+
+    def reserve(self):
+        result = confirm(self.db, A, self.hold(), GROUP, lambda: NOW)
+        return "/api/v1/bookings/" + result["bookingId"]
+
+    def test_edit_owner_permissions_and_atomic_move(self):
+        url = self.reserve()
+        owner = self.login()
+        changes = {"participantIds": [A, B, C, "99000005"]}
+        self.assertEqual(self.http.patch(url, headers=self.login(B), json=changes).status_code, 403)
+        self.assertEqual(self.http.patch(url, headers=owner, json={"ownerId": B}).status_code, 422)
+        self.assertEqual(self.http.patch(url, headers=owner, json=changes).status_code, 200)
+        self.assertEqual(self.db.bookings.find_one()["participantIds"], changes["participantIds"])
+        self.db.slots.insert_one({"_id":{"room":"R201","hour":datetime(2026,12,12,12,tzinfo=LOCAL)},
+                                  "kind":"maintenance"})
+        before = self.db.bookings.find_one()
+        response = self.http.patch(url, headers=owner, json={"endHour":13})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.db.bookings.find_one(), before)
+        self.assertEqual(self.db.slots.count_documents({"sourceId":before["_id"]}), 2)
+        response = self.http.patch(url, headers=self.login("L1"), json={"startHour":9,"endHour":11})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["ownerId"], A)
+        self.assertEqual(sorted(s["_id"]["hour"].astimezone(LOCAL).hour for s in
+                                self.db.slots.find({"kind":"booking"})), [9,10])
