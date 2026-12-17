@@ -1,0 +1,69 @@
+StudySpace PA5 | Booking boundary test log | 16 December 2026
+Owner: Ngô Trần Anh Khoa
+Tracking: https://github.com/khoabautroi/T02_Study_room_booking_system/issues/8
+Review: https://github.com/khoabautroi/T02_Study_room_booking_system/pull/14
+Source under test: 3a62c71 (based on main df99979)
+Environment: Windows, Python 3.12.16, pytest 9.2.0, PyMongo 4.20.3,
+mongomock 4.3.0, coverage.py 7.18.0, local MongoDB 8.0.12 replica set.
+Clock: UTC+7, 11 Dec 2026 09:00, R201 on 12 Dec 2026 [10:00,12:00).
+
+RESULTS
+Booking unit suite (in-memory store, no transaction rollback simulation)
+24 passed, 1 warning, 9 subtests passed in 1.74s
+Auth plus bookings, including real replica-set transactions
+44 passed, 1 warning, 9 subtests passed in 6.69s
+Breakdown: 24 booking unit, 13 booking integration, 7 authentication.
+The nine subtests are assertions within existing cases and are not added to 44.
+One Starlette warning concerns the TestClient httpx dependency.
+Ruff check passed for features/bookings. All seven files passed the format check.
+
+Business logic coverage for src/backend/features/bookings/service.py
+Run                    Statements            Branches
+Booking units          134/143 = 93.71%       34/42 = 80.95%
+Combined run           136/143 = 95.10%       37/42 = 88.10%
+
+OBSERVATIONS
+TC-07: confirmation succeeds at +299 s and +299.999 s. At +300 s and
++300.001 s, the API service rejects the expired hold. B can claim both
+room-hours while the expired record still exists. Schedule reads also
+exclude the expired hold. The owner check rejects a different caller.
+
+TC-08: active holds, confirmed bookings and maintenance block acquisition.
+Adjacent intervals sharing a single endpoint succeed. The replica-set
+checks verify rollback if the second hour is occupied or ownership changes
+before confirmation. Both simultaneous claims and partially overlapping
+claims yield exactly one winner, without leftover occupancy for the loser.
+Extra repetition on the real replica set, separate from the 44-test run:
+10 identical pairs [10,12) vs [10,12) and 10 partial pairs [10,12) vs [11,13).
+Ran 20 tests in 6.002s
+OK
+
+TC-10: an authorized student cancellation releases both slots at 24 h + 1 s,
+exactly 24 h, 24 h - 1 s and 1 s before start. Only the last two generate
+a late-cancellation notice. Retries do not duplicate it. An administrator
+cancellation does not trigger a student late notice. At or after start,
+the service rejects cancellation and retains both room-hours.
+
+REPRODUCTION
+Run in src/backend using a disposable local replica set. Replace 27865
+with its listening port. An unset port skips the integration class.
+Use the requirements-test.txt dependencies plus coverage==7.18.0.
+
+$env:KHOA_LOCAL_TEST_PORT = '27865'
+$env:COVERAGE_FILE = Join-Path $env:TEMP 'studyspace-16.coverage'
+python -m coverage run --branch --source=features.bookings.service -m pytest -q features/bookings/test_boundaries.py features/bookings/test_booking.py::Rules
+python -m coverage json -o "$env:TEMP/khoa-16-unit.json"
+python -m coverage run --branch --source=features.bookings.service -m pytest -q features/auth features/bookings
+python -m coverage json -o "$env:TEMP/khoa-16-full.json"
+1..10 | ForEach-Object {
+  python -m unittest features.bookings.test_booking.Transactions.test_race features.bookings.test_booking.Transactions.test_partial_overlap_race_leaves_no_stranded_hour
+  if ($LASTEXITCODE -ne 0) { throw 'Race test failed' }
+}
+
+STAGING HANDOFF
+At review, this branch merged cleanly in a local merge-tree check with
+main df99979. The admin fixture branch ce4d742 conflicted in src/frontend/App.tsx.
+Preserve the JWT session and My Bookings navigation when integrating that
+branch. Restrict admin navigation and protected writes to the admin role.
+The published Render OpenAPI described only /api/v1/health on this check.
+Verify the integrated release and device flows separately in PA5.

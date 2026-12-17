@@ -1,6 +1,7 @@
-# StudySpace Backend Skeleton
+# StudySpace backend
 
-This is a minimal FastAPI skeleton. `main.py` contains the temporary runtime and health endpoint; no feature, database, authentication, or business code exists yet.
+FastAPI serves health, [sign-in and permissions](../../docs/pa5/auth.md) and
+[booking endpoints](features/bookings/README.md). Use a MongoDB replica set for booking transactions.
 
 ## Run locally
 
@@ -23,5 +24,3 @@ features/
 ├── bookings/   # includes cancellation and notifications
 └── admin/
 ```
-
-The feature owner adds routers, schemas, services, repositories, and tests only when implementation starts. Requirements are documented in `../../SYSTEM_BLUEPRINT.md`.
