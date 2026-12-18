@@ -16,6 +16,7 @@ from features.bookings.api import booking_clock, database
 from features.bookings.service import LOCAL
 from features.rooms.provision import provision
 from main import app
+from tools.demo_accounts import accounts_for, add_missing
 
 NOW = datetime(2026, 12, 7, 9, tzinfo=LOCAL)
 START = datetime(2026, 12, 9, 10, tzinfo=LOCAL)
@@ -64,7 +65,7 @@ def login(http, db, owner):
     if owner == "admin":
         email = "library@hcmus.edu.vn"
         account = {"role": "admin", "email": email}
-    db.accounts.insert_one(account)
+    db.accounts.update_one({"email": email}, {"$setOnInsert": account}, upsert=True)
     with patch.object(auth, "send") as outbox:
         assert (
             http.post("/api/v1/auth/request-otp", json={"email": email}).status_code
@@ -264,3 +265,37 @@ def test_100_non_conflicting_reservations(http, db):
         assert record["slots"] == [key]
         assert (key["room"], key["hour"], record["owner"]) == expected[record["_id"]]
     assert not failures, failures
+
+
+@pytest.mark.parametrize("changes", [{}, {"participantIds": None}])
+def test_tc09_invalid_patch_preserves_booking(http, db, changes):
+    a = login(http, db, A)
+    booking = confirm(http, a, hold(http, a))
+    before = db.bookings.find_one({"_id": booking})
+    assert http.patch(f"{BASE}/{booking}", headers=a, json=changes).status_code == 422
+    assert db.bookings.find_one({"_id": booking}) == before
+
+
+def test_demo_inboxes_login_and_repeat_without_role_changes(http, db):
+    records = accounts_for(A + "@student.hcmus.edu.vn", A, "Library@hcmus.edu.vn")
+    assert add_missing(db, records) == 2
+    assert add_missing(db, records) == 0
+    for owner, role in ((A, "student"), ("admin", "admin")):
+        headers = login(http, db, owner)
+        response = http.get("/api/v1/auth/me", headers=headers)
+        assert response.status_code == 200 and response.json()["role"] == role
+        if owner == A:
+            assert response.json()["id"] == A
+
+
+def test_demo_conflict_cannot_promote_student_or_partially_insert(db):
+    existing = {"email": "library@hcmus.edu.vn", "role": "student", "studentId": B}
+    db.accounts.insert_one(existing)
+    records = accounts_for(A + "@student.hcmus.edu.vn", A, existing["email"])
+    with pytest.raises(ValueError, match="conflicts"):
+        add_missing(db, records)
+    assert list(db.accounts.find()) == [existing]
+    records = accounts_for(A + "@student.hcmus.edu.vn", B, "other@hcmus.edu.vn")
+    with pytest.raises(ValueError, match="already assigned"):
+        add_missing(db, records)
+    assert list(db.accounts.find()) == [existing]
