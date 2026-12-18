@@ -24,3 +24,5 @@ features/
 ├── bookings/   # includes cancellation and notifications
 └── admin/
 ```
+
+[Shared room data, availability and maintenance handoff](../../docs/pa5/rooms-integration.md)
