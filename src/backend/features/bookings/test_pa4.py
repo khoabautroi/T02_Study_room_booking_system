@@ -138,13 +138,15 @@ def test_tc07_expiry_and_ownership(http, db, clock, case):
     assert db.bookings.count_documents({}) == int(case in ("04:59", "replay"))
 
 
-def test_tc08_race(http, db):
+@pytest.mark.parametrize("start", [10, 7, 8, 9, 11, 12, 13, 14, 15])
+def test_tc08_race(http, db, start):
+    interval = dict(INTERVAL, startHour=start, endHour=start + 2)
     users = [login(http, db, owner) for owner in (A, B)]
     barrier = Barrier(2, timeout=10)
 
     def compete(user):
         barrier.wait()
-        return http.post(BASE + "/hold", headers=user, json=INTERVAL)
+        return http.post(BASE + "/hold", headers=user, json=interval)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         responses = list(pool.map(compete, users))
@@ -154,7 +156,9 @@ def test_tc08_race(http, db):
     roster = [GROUP, [B, C, D, E]][winner]
     booking = confirm(http, users[winner], claim, roster)
     assert db.bookings.count_documents({}) == db.holds.count_documents({}) == 1
-    assert db.bookings.find_one()["owner"] == roster[0]
+    doc = db.bookings.find_one()
+    assert doc["owner"] == roster[0]
+    assert doc["slots"] == [slot(start), slot(start + 1)]
     assert db.slots.count_documents({"sourceId": booking, "kind": "booking"}) == 2
 
 
@@ -220,3 +224,43 @@ def test_tc10_release_and_admin_notice(http, db, clock, seconds):
     assert [(n["bookingId"], n["kind"]) for n in notices] == (
         [(booking, "lateCancellation")] if seconds else []
     )
+
+
+def test_100_non_conflicting_reservations(http, db):
+    """NFR-04/05. Two groups, each in one room, ten hours per day for five days."""
+    groups = [("R201", GROUP), ("R202", [E, "99000006", "99000007", "99000008"])]
+    expected = {}
+    failures = []
+    for room, roster in groups:
+        student = login(http, db, roster[0])
+        for offset in range(1, 6):
+            day = NOW.date() + timedelta(days=offset)
+            for hour in range(7, 17):
+                interval = dict(
+                    roomId=room, day=day.isoformat(), startHour=hour, endHour=hour + 1
+                )
+                claim = http.post(BASE + "/hold", headers=student, json=interval)
+                if claim.status_code != 201:
+                    failures.append((interval, "hold", claim.status_code))
+                    continue
+                payload = {"holdId": claim.json()["holdId"], "participantIds": roster}
+                result = http.post(BASE + "/confirm", headers=student, json=payload)
+                if result.status_code != 201:
+                    failures.append((interval, "confirm", result.status_code))
+                    continue
+                start = datetime.combine(day, START.time(), LOCAL).replace(hour=hour)
+                expected[result.json()["bookingId"]] = (room, start, roster[0])
+
+    records = list(db.bookings.find({"status": "confirmed"}))
+    slots = list(db.slots.find({"kind": "booking"}))
+    print(
+        f"NFR-04/05: {len(expected)}/100 confirmed, {len(records)} bookings, {len(slots)} slots"
+    )
+    assert len(records) == len(slots) == len(expected) == 100 - len(failures)
+    assert len({(s["_id"]["room"], s["_id"]["hour"]) for s in slots}) == len(slots)
+    linked = {s["sourceId"]: s["_id"] for s in slots}
+    for record in records:
+        key = linked[record["_id"]]
+        assert record["slots"] == [key]
+        assert (key["room"], key["hour"], record["owner"]) == expected[record["_id"]]
+    assert not failures, failures
