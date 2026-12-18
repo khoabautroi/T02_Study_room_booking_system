@@ -1,3 +1,4 @@
+import { theme as t } from "./theme";
 import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { Animated, BackHandler, PanResponder, Pressable, StyleSheet, Text, View } from "react-native";
 import { Icon } from "./Icon";
@@ -85,9 +86,9 @@ export function BackScreen({ children, onBack, backLabel, disabled, primary }: P
 
 const styles = StyleSheet.create({
   page: { flex: 1, minHeight: 0 },
-  bar: { backgroundColor: "white", borderTopWidth: 1, borderColor: "#E4E9F2" },
+  bar: { backgroundColor: "white", borderTopWidth: 1, borderColor: t.line },
   inner: {
-    width: "100%", maxWidth: 680, alignSelf: "center", paddingHorizontal: 16, paddingVertical: 5,
+    width: "100%", maxWidth: 680, alignSelf: "center", paddingHorizontal: 16, paddingVertical: 8,
     alignItems: "center", flexDirection: "row", flexWrap: "wrap", gap: 8,
   },
   back: { minHeight: 48, paddingHorizontal: 6, flexDirection: "row", alignItems: "center", gap: 6 },
@@ -96,6 +97,6 @@ const styles = StyleSheet.create({
   primary: { flexGrow: 1, flexBasis: 158 },
   feedback: {
     position: "absolute", left: 0, top: "46%", width: 40, height: 40, borderRadius: 20,
-    alignItems: "center", justifyContent: "center", backgroundColor: "#244FB6",
+    alignItems: "center", justifyContent: "center", backgroundColor: t.primary,
   },
 });

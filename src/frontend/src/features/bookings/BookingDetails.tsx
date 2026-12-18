@@ -1,3 +1,5 @@
+import { Icon } from "../../shared/Icon";
+import { theme as t } from "../../shared/theme";
 import { useState } from "react";
 import { Modal, ScrollView, StyleSheet, Text, View } from "react-native";
 import {
@@ -41,10 +43,13 @@ export function BookingDetails({ booking, student, staff = false, now, editing, 
   }
   return (
     <ScrollView contentContainerStyle={s.form} keyboardShouldPersistTaps="handled">
-      <Text style={s.formTitle}>Phòng {booking.room} · Tầng {booking.floor}</Text>
-      <Text style={s.body}>{booking.id} · {bookingStatus(booking, now)}</Text>
-      <Text style={s.date}>{range}</Text>
-      <Text style={s.body}>Người tạo · {booking.owner}</Text>
+      <View style={styles.summary}>
+        <View style={styles.summaryIcon}><Icon name="bookings" size={23} color="white"/></View>
+        <Text style={styles.summaryTitle}>Phòng {booking.room} · Tầng {booking.floor}</Text>
+        <Text style={styles.summaryMeta}>{booking.id}</Text>
+        <View style={[s.badge, (booking.cancelled || booking.end <= now) && s.quietBadge, booking.cancelled && s.cancelledBadge]}><Text style={[s.badgeText,(booking.cancelled || booking.end <= now) && s.quietText,booking.cancelled && s.cancelledText]}>{bookingStatus(booking,now)}</Text></View>
+        <Text style={styles.summaryMeta}>{range}</Text><Text style={styles.summaryMeta}>Người tạo · {booking.owner}</Text>
+      </View>
       {editing && editable ? <>
         <Field label="Ngày (YYYY-MM-DD)" value={date} onChangeText={setDate} editable={!busy && !ongoing} />
         <View style={s.pair}>
@@ -84,6 +89,9 @@ export function BookingDetails({ booking, student, staff = false, now, editing, 
   );
 }
 const styles = StyleSheet.create({
+  summary:{backgroundColor:t.ink,borderRadius:20,padding:18,gap:8},
+  summaryIcon:{width:38,height:38,borderRadius:12,backgroundColor:"#345181",alignItems:"center",justifyContent:"center"},
+  summaryTitle:{color:"white",fontSize:23,fontWeight:"800"},summaryMeta:{color:"#DCE8FF",fontSize:14,lineHeight:21},
   memberList: { minHeight: 120 },
   backdrop: { flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: "rgba(15, 23, 48, 0.55)", padding: 22 },
   card: { width: "100%", maxWidth: 420, padding: 16, gap: 14, borderRadius: 20, backgroundColor: "white" },

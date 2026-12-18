@@ -1,5 +1,6 @@
+import { theme as t } from "../../shared/theme";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { atHour } from "../bookings/bookingService";
 import { BackScreen } from "../../shared/BackScreen";
 import { Icon } from "../../shared/Icon";
@@ -16,7 +17,7 @@ function dayRows(schedule: Schedule, day: string, now: number) {
   for (let hour = 7; hour < 17; hour++) {
     const from = atHour(day, hour), to = atHour(day, hour + 1);
     const labels = blocks.filter(b => b.start < to && from < b.end).map(b => blockLabels[b.kind]);
-    const label = schedule.room.locked ? "Đã khóa" : [...new Set(labels)].join(" · ") || "Trống";
+    const label = schedule.room.locked ? "Đã khóa" : [...new Set(labels)].join(" · ") || (to <= now ? "Đã qua" : "Trống");
     const last = rows.at(-1);
     if (last?.label === label) last.end = hour + 1;
     else rows.push({ start: hour, end: hour + 1, label });
@@ -54,7 +55,7 @@ export function RoomDetails({ selection, notice, onBack, onContinue }: { selecti
     <Action icon="reserve" label="Tiếp tục đặt phòng" disabled={state.kind !== "ready" || !!reason} onPress={proceed} />
   }>
     <ScrollView contentContainerStyle={s.form}>
-      <Text accessibilityRole="header" style={r.title}>Phòng {selection.room}</Text>
+      <View style={detail.hero}><View style={detail.roomIcon}><Icon name="bookings" size={25} color="white"/></View><View style={{flex:1,gap:5}}><Text accessibilityRole="header" style={detail.title}>Phòng {selection.room}</Text>{state.kind === "ready" && <Text style={detail.meta}>Tầng {state.schedule.room.floor} · {state.schedule.room.capacity} chỗ</Text>}</View></View>
       {!!notice && <Text accessibilityLiveRegion="polite" style={s.body}>{notice}</Text>}
       <View style={r.card}><Text style={r.caption}>Khoảng giờ đã chọn · {dateText(selection.day)}</Text>
         <Text style={s.formTitle}>{rangeText(selection)}</Text>
@@ -64,8 +65,7 @@ export function RoomDetails({ selection, notice, onBack, onContinue }: { selecti
       {state.kind === "error" && <><Text accessibilityRole="alert" style={s.error}>{state.message}</Text>
         <Action icon="refresh" secondary label="Thử lại" onPress={refresh} /></>}
       {state.kind === "ready" && <>
-        <Text style={s.date}>Tầng {state.schedule.room.floor} · {state.schedule.room.capacity} chỗ tham khảo</Text>
-        <Text style={s.body}>{state.schedule.room.equipment.join(" · ")}</Text>
+        <View style={r.card}><Text style={s.date}>Trang thiết bị</Text><View style={r.wrap}>{state.schedule.room.equipment.map(item=><View key={item} style={detail.equipment}><Icon name="check" size={15} color={t.primary}/><Text style={s.label}>{item}</Text></View>)}</View>{!state.schedule.room.equipment.length && <Text style={s.body}>Chưa có thiết bị.</Text>}</View>
         <View style={r.filterToggle}>
           <Text style={[s.date, r.shrink]}>Lịch ngày {dateText(selection.day)}</Text>
           <Pressable accessibilityRole="button" accessibilityLabel="Làm mới lịch" onPress={refresh}
@@ -74,10 +74,32 @@ export function RoomDetails({ selection, notice, onBack, onContinue }: { selecti
           </Pressable>
         </View>
         <View style={r.card}>{dayRows(state.schedule, selection.day, now).map(row => (
-          <View key={row.start} style={r.filterToggle}><Text style={s.label}>{rangeText(row)}</Text>
-            <Text style={row.label === "Trống" ? r.available : s.body}>{row.label}</Text></View>
+          <View key={row.start} style={[r.filterToggle,detail.scheduleRow]}><Text style={s.label}>{rangeText(row)}</Text>
+            <View style={[statusStyles.badge, row.label === "Trống" ? statusStyles.free
+              : row.label.includes("Bảo trì") ? statusStyles.maintenance : row.label.includes("giữ chỗ") ? statusStyles.held
+              : row.label.includes("Đã đặt") ? statusStyles.booked : statusStyles.neutral]}>
+              <Text style={[statusStyles.label, row.label === "Trống" ? statusStyles.freeText : row.label.includes("Bảo trì") ? statusStyles.maintenanceText
+                : row.label.includes("giữ chỗ") ? statusStyles.heldText : row.label.includes("Đã đặt") ? statusStyles.bookedText : statusStyles.neutralText]}>{row.label}</Text>
+            </View></View>
         ))}</View>
       </>}
     </ScrollView>
   </BackScreen>;
 }
+
+const detail=StyleSheet.create({
+  hero:{flexDirection:"row",alignItems:"center",gap:14,padding:19,borderRadius:22,backgroundColor:t.ink},
+  roomIcon:{width:54,height:54,borderRadius:16,backgroundColor:"#345181",alignItems:"center",justifyContent:"center"},
+  title:{color:"white",fontSize:28,fontWeight:"800"},meta:{color:"#DCE8FF",fontSize:15},
+  equipment:{flexDirection:"row",alignItems:"center",gap:5,padding:9,borderRadius:10,backgroundColor:t.soft},
+  scheduleRow:{borderBottomWidth:1,borderColor:t.line,paddingVertical:4},
+});
+
+const statusStyles = StyleSheet.create({
+  badge: {borderRadius:10,paddingHorizontal:9,paddingVertical:6,maxWidth:"58%"},
+  label:{fontSize:13,fontWeight:"700",textAlign:"right"},free:{backgroundColor:"#E8F8EF"},freeText:{color:"#216941"},
+  booked:{backgroundColor:"#FDEBEC"},bookedText:{color:"#982E36"},
+  held:{backgroundColor:"#E8EEFF"},heldText:{color:"#24448D"},
+  maintenance:{backgroundColor:"#FFF2DF"},maintenanceText:{color:"#854500"},
+  neutral:{backgroundColor:"#F0F3F8"},neutralText:{color:"#45546C"}
+});

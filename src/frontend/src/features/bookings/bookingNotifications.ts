@@ -4,7 +4,7 @@ import type { Booking } from "./bookingService";
 type Kind = "confirmed" | "cancelled" | "reminder";
 export const reminderLeadMs = 30 * 60_000;
 export type BookingNotice = Pick<Booking, "room" | "floor" | "start" | "end"> & {
-  id: string; bookingId: string; kind: Kind; recipient: string; createdAt: number;
+  id: string; bookingId: string; owner: string; kind: Kind; recipient: string; createdAt: number;
 };
 
 export class BookingNotifications {
@@ -19,7 +19,7 @@ export class BookingNotifications {
     const before = this.events.size;
     for (const recipient of new Set([booking.owner, ...booking.members])) {
       const id = [kind, booking.id, kind === "reminder" ? booking.start : "", recipient].join("/");
-      if (!this.events.has(id)) this.events.set(id, { id, kind, bookingId: booking.id, recipient,
+      if (!this.events.has(id)) this.events.set(id, { id, kind, bookingId: booking.id, owner: booking.owner, recipient,
         room: booking.room, floor: booking.floor, start: booking.start, end: booking.end, createdAt: now });
     }
     if (before !== this.events.size) for (const notify of this.listeners) notify();

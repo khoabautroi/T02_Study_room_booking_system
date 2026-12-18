@@ -39,7 +39,7 @@ export function BookingList({ state, group, now, notice, onGroup, onOpen, onRetr
       {!!notice && <Text accessibilityLiveRegion="polite" style={s.notice}>{notice}</Text>}
     </View>
     <FlatList key={group} data={rows} keyExtractor={item => item.id} contentContainerStyle={s.list}
-      ListEmptyComponent={<View style={s.state}><Text style={s.body}>
+      ListEmptyComponent={<View style={s.state}><View style={s.emptyIcon}><Icon name="bookings" size={29} color={blue}/></View><Text style={s.date}>{group === "current" ? "Chưa có lịch đặt" : "Chưa có lịch sử"}</Text><Text style={[s.body,s.centered]}>
         {group === "current" ? "Bạn chưa có lịch hiện tại hoặc sắp tới." : "Chưa có lịch đặt trước đây."}
       </Text></View>}
       renderItem={({ item }) => {
@@ -54,10 +54,11 @@ export function BookingList({ state, group, now, notice, onGroup, onOpen, onRetr
             </View>
             <View style={s.rowBody}>
               <Text style={s.date}>{dayLabel(item.start)}</Text>
+              <Text style={s.body}>{item.id}</Text>
               <Text style={s.body}>{clockTime(item.start)} – {clockTime(item.end)}</Text>
               <Text style={s.body}>{item.members.length} thành viên</Text>
-              <View style={[s.badge, history && s.quietBadge]}>
-                <Text style={[s.badgeText, history && s.quietText]}>{bookingStatus(item, now)}</Text>
+              <View style={[s.badge, history && s.quietBadge, item.cancelled && s.cancelledBadge]}>
+                <Text style={[s.badgeText, history && s.quietText, item.cancelled && s.cancelledText]}>{bookingStatus(item, now)}</Text>
               </View>
             </View>
             <Icon name="open" size={22} />

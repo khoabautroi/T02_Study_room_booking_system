@@ -12,8 +12,8 @@ function reason(error: unknown) {
   return error instanceof Error ? error.message : "Không thể cập nhật lịch đặt. Vui lòng thử lại.";
 }
 
-export function MyBookings({ student, onExit, onChanged }: {
-  student: Student; onExit: () => void; onChanged: () => void;
+export function MyBookings({ student, onExit, onChanged, initialBookingId }: {
+  student: Student; initialBookingId?: string; onExit: () => void; onChanged: () => void;
 }) {
   const [route, setRoute] = useState<Route>({ page: "list" });
   const [group, setGroup] = useState<Group>("current");
@@ -24,12 +24,23 @@ export function MyBookings({ student, onExit, onChanged }: {
   const [notice, setNotice] = useState("");
   const [now, setNow] = useState(Date.now);
   const pending = useRef(false);
+  const initialTarget = useRef(initialBookingId);
   useEffect(() => {
     if (!preview) { setState({ kind: "error", message: "Dịch vụ lịch đặt chưa được kết nối." }); return; }
     let active = true;
     setState({ kind: "loading" });
     preview.list(student).then(rows => {
-      if (active) setState({ kind: "ready", rows });
+      if (active) {
+        setState({ kind: "ready", rows });
+        if (initialTarget.current) {
+          const target = rows.find(row => row.id === initialTarget.current && row.owner === student.id);
+          initialTarget.current = undefined;
+          if (target) {
+            setGroup(target.cancelled || target.end <= Date.now() ? "previous" : "current");
+            setRoute({page:"details",id:target.id});
+          } else setNotice("Lịch này không có trong danh sách của bạn.");
+        }
+      }
     }).catch(err => {
       if (active) setState({ kind: "error", message: reason(err) });
     });

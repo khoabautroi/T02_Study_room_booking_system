@@ -1,3 +1,4 @@
+import { theme as t } from "../../shared/theme";
 import { BackScreen } from "../../shared/BackScreen";
 import { Icon } from "../../shared/Icon";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -75,7 +76,7 @@ export function BookingCheckout({ student, selection, onReturn, onBookings }: Pr
     setError("");
   }
   if (receipt) return <BackScreen onBack={onBookings}><ScrollView contentContainerStyle={c.layout}>
-    <View style={c.summary}><Text style={c.overline}>BIÊN NHẬN MẪU</Text>
+    <View style={[c.summary,c.confirmed]}><View style={c.successIcon}><Icon name="confirmBooking" color="white" size={30}/></View><Text style={c.overline}>BIÊN NHẬN MẪU</Text>
       <Text accessibilityRole="header" style={c.heading}>Đã xác nhận đặt phòng</Text>
       <Text selectable style={c.light}>Mã đặt phòng · {receipt.id}</Text></View>
     <View style={s.panel}><Text style={s.formTitle}>Phòng {receipt.room} · Tầng {receipt.floor}</Text>
@@ -111,7 +112,7 @@ export function BookingCheckout({ student, selection, onReturn, onBookings }: Pr
           </Pressable>
         </View>
         <Text style={s.body}>Nhập ít nhất 4 MSSV khác nhau, gồm cả MSSV của bạn ({student.id}).</Text>
-        <View style={s.pair}>
+        <View style={[s.pair,c.fields]}>
           {rows.map((row, i) => <View key={row.key} style={[c.member, rows.length <= 4 ? s.column : c.expanded]}>
             <View style={c.grow}>
               <Field label={`MSSV thành viên ${i + 1}`} caption={`MSSV ${i + 1}`} value={row.value} keyboardType="number-pad"
@@ -150,12 +151,14 @@ export function BookingCheckout({ student, selection, onReturn, onBookings }: Pr
 const c = StyleSheet.create({
   page: { flex: 1 }, layout: { padding: 20, paddingBottom: 32, gap: 13, width: "100%", maxWidth: 640, alignSelf: "center" },
   roomAndTimer: { flexDirection: "row", alignItems: "center", gap: 8 },
-  timer: { alignItems: "flex-end" },
+  timer: { alignItems: "flex-end", backgroundColor:"#304A76", paddingHorizontal:12,paddingVertical:8,borderRadius:13 },
   add: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, borderRadius: 12, backgroundColor: "#EDF3FF" },
   addLabel: { fontSize: 14, color: "#244FB6", fontWeight: "700" },
   backdrop: { flex: 1, backgroundColor: "rgba(15,23,48,0.55)", justifyContent: "center", alignItems: "center", padding: 18 },
   dialog: { backgroundColor: "white", borderRadius: 20, padding: 16, gap: 12, width: "100%", maxWidth: 420 },
-  summary: { padding: 20, backgroundColor: navy, borderRadius: 18, gap: 5 },
+  summary: { padding: 20, backgroundColor: navy, borderRadius: 22, gap: 9 },
+  confirmed:{backgroundColor:"#165638"},successIcon:{width:58,height:58,borderRadius:19,backgroundColor:"#28754D",alignItems:"center",justifyContent:"center"},
+  fields:{backgroundColor:t.surface,borderColor:t.line,borderWidth:1,borderRadius:18,padding:14},
   overline: { color: "#BED1FE", fontSize: 12, fontWeight: "700", letterSpacing: 1 },
   heading: { color: "white", fontSize: 21, fontWeight: "800" }, light: { color: "#D8E3FF", fontSize: 15 },
   clock: { color: "white", fontSize: 27, fontWeight: "800", fontVariant: ["tabular-nums"] },

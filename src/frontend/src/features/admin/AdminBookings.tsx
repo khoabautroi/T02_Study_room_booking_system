@@ -85,7 +85,7 @@ export function AdminBookings({ session, onExit }: { session: Session; onExit: (
             open={filtersOpen} onPress={() => setFiltersOpen(!filtersOpen)} />
         </View>
         {filtersOpen && <>
-          <Field label="Ngày đặt phòng (YYYY-MM-DD)" placeholder="YYYY-MM-DD" value={filters.day} onChangeText={day => setFilters(f => ({ ...f, day }))} />
+          <Field label="Ngày sử dụng phòng (YYYY-MM-DD)" placeholder="YYYY-MM-DD" value={filters.day} onChangeText={day => setFilters(f => ({ ...f, day }))} />
           <View style={a.row}>{statuses.map(status => <Choice key={status} label={status || "Tất cả"}
             selected={filters.status === status} onPress={() => setFilters(f => ({ ...f, status }))} />)}</View>
           <Action icon="clearFilters" secondary label="Xóa bộ lọc" disabled={!filters.term && !filters.day && !filters.status} onPress={() => setFilters(emptyFilters)} />

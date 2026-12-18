@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import type { Session } from "../auth/authService";
 import { Action, Field } from "../bookings/bookingControls";
@@ -6,6 +6,8 @@ import { atHour, clockTime, DAY, libraryDay } from "../bookings/bookingService";
 import { s } from "../bookings/bookingStyles";
 import { equipment, type Equipment } from "../rooms/roomService";
 import { admin } from "../../shared/preview";
+import { DateTimePicker } from "../../shared/DateTimePicker";
+import { impactSummary, localTime, maintenanceErrors } from "./adminUi";
 import { Choice } from "../../shared/Choice";
 import { a } from "./adminControls";
 import { periodRange, type CatalogRoom, type Period, type Review } from "./adminService";
@@ -38,11 +40,6 @@ export function RoomForm({ room, session, onSaved }: { room?: CatalogRoom; sessi
   </>;
 }
 
-function localTime(day: string, time: string) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return NaN;
-  const parsed = Date.parse(day + "T" + time + ":00+07:00");
-  return Number.isFinite(parsed) && libraryDay(parsed) === day ? parsed : NaN;
-}
 export function MaintenanceForm({ room, session, period, review, onReview, onSaved }: {
   room: CatalogRoom; session: Session; period?: Period; review: Review | null;
   onReview: (review: Review | null) => void; onSaved: () => void;
@@ -55,7 +52,14 @@ export function MaintenanceForm({ room, session, period, review, onReview, onSav
   const [reason, setReason] = useState(period?.reason ?? "");
   const [urgent, setUrgent] = useState(period?.urgent ?? false);
   const [error, setError] = useState("");
+  const [now, setNow] = useState(Date.now);
+  const [attempted, setAttempted] = useState(false);
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+  const errors = maintenanceErrors(startDay, from, endDay, to, reason, now);
+  const impact = review ? impactSummary(review, now) : null;
   function submit() {
+    setAttempted(true);
+    if (!review && Object.values(maintenanceErrors(startDay, from, endDay, to, reason, Date.now())).some(Boolean)) return;
     setError("");
     try {
       if (review) { admin.commit(session, review); onSaved(); return; }
@@ -69,9 +73,14 @@ export function MaintenanceForm({ room, session, period, review, onReview, onSav
       <Text style={s.body}>{urgent ? "Khẩn cấp" : "Có kế hoạch"} · {reason}</Text></View>
     <View style={review.affected.length ? a.warning : a.section}>
       <Text style={s.date}>{review.affected.length ? "Lịch bị ảnh hưởng · " + review.affected.length : "Khung giờ không có xung đột"}</Text>
+      {impact && <View style={s.panel}>
+        <Text style={s.label}>{impact.bookings} booking bị hủy · {impact.holds} lượt giữ chỗ bị vô hiệu hóa</Text>
+        <Text style={s.body}>{impact.owners.length} chủ booking nhận thông báo mẫu</Text>
+        {!!impact.owners.length && <Text style={s.body}>Dự kiến ghi thông báo: {impact.timing}.</Text>}
+      </View>}
       {review.affected.map(x => <View key={x.kind+x.id}><Text style={s.label}>{x.kind === "booking" ? "Booking" : "Giữ chỗ"} {x.id} · {x.owner}</Text>
         <Text style={s.body}>{periodRange(x.start,x.end)}</Text></View>)}
-      {!!review.affected.length && <Text style={s.warning}>Khi lưu, các booking trên sẽ bị hủy và lượt giữ chỗ sẽ được nhả. Chủ booking sẽ thấy thông báo trong ứng dụng mẫu.</Text>}
+      {!!review.affected.length && <Text style={s.warning}>Khi lưu, các booking bị ảnh hưởng sẽ bị hủy và lượt giữ chỗ bị vô hiệu hóa. Thông báo mẫu chỉ ghi sau khi lưu thành công; chưa gửi email/push thật.</Text>}
     </View>
     <Action icon={review.affected.length ? "lock" : "save"} danger={review.affected.length > 0} label={review.affected.length ? "Xác nhận đóng phòng" : "Lưu bảo trì"} onPress={submit} />
   </>;
@@ -80,18 +89,17 @@ export function MaintenanceForm({ room, session, period, review, onReview, onSav
     <Text style={s.body}>Phòng {room.number} · Tầng {room.floor} · Giờ thư viện (UTC+7)</Text>
     <View style={a.section}>
       <View style={s.pair}>
-        <View style={s.wideColumn}><Field label="Ngày bắt đầu (YYYY-MM-DD)" caption="Ngày bắt đầu"
-          placeholder="YYYY-MM-DD" value={startDay} onChangeText={setStartDay} /></View>
-        <View style={s.timeColumn}><Field label="Giờ bắt đầu (HH:mm)" caption="Giờ bắt đầu"
-          placeholder="HH:mm" value={from} onChangeText={setFrom} /></View>
+        <View style={s.wideColumn}><DateTimePicker label="Ngày bắt đầu" mode="date" value={startDay} onChange={setStartDay}/></View>
+        <View style={s.timeColumn}><DateTimePicker label="Giờ bắt đầu" mode="time" value={from} onChange={setFrom}/></View>
       </View>
+      {!!errors.start && <Text accessibilityRole="alert" style={s.error}>{errors.start}</Text>}
       <View style={s.pair}>
-        <View style={s.wideColumn}><Field label="Ngày kết thúc (YYYY-MM-DD)" caption="Ngày kết thúc"
-          placeholder="YYYY-MM-DD" value={endDay} onChangeText={setEndDay} /></View>
-        <View style={s.timeColumn}><Field label="Giờ kết thúc (HH:mm)" caption="Giờ kết thúc"
-          placeholder="HH:mm" value={to} onChangeText={setTo} /></View>
+        <View style={s.wideColumn}><DateTimePicker label="Ngày kết thúc" mode="date" value={endDay} onChange={setEndDay}/></View>
+        <View style={s.timeColumn}><DateTimePicker label="Giờ kết thúc" mode="time" value={to} onChange={setTo}/></View>
       </View>
+      {!!errors.end && <Text accessibilityRole="alert" style={s.error}>{errors.end}</Text>}
       <Field label="Lý do bảo trì" value={reason} onChangeText={setReason} multiline />
+      {attempted && !!errors.reason && <Text accessibilityRole="alert" style={s.error}>{errors.reason}</Text>}
       <View style={a.row}><Choice icon="bookings" selected={!urgent} label="Có kế hoạch" onPress={() => setUrgent(false)} />
         <Choice icon="urgent" selected={urgent} label="Khẩn cấp" onPress={() => setUrgent(true)} /></View>
     </View>

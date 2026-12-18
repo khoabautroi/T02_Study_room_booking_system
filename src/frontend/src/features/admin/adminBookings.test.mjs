@@ -117,6 +117,8 @@ test("TC-14/AC-25: a maintenance cancellation records maintenance only for affec
   const [event]=rooms.admin.notifications(owner);
   assert.equal(rooms.admin.notifications(owner).length,1);
   assert.deepEqual([event.floor,event.room,event.start,event.end,event.createdAt],[1,"101",b.start,b.end,clock.time]);
+  assert.deepEqual(event.bookingIds,[b.id]);
+  assert.equal(ledger.notifications.forSession(member).find(n=>n.bookingId===b.id).owner,owner.id);
   assert.deepEqual(rooms.admin.notifications(member),[]);
   assert.deepEqual(notices(member),["confirmed"]);
   assert.deepEqual(notices(owner),["confirmed"]);

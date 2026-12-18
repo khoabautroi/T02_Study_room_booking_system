@@ -12,6 +12,10 @@ npm start
 
 Quét mã QR bằng Expo Go tương thích với SDK 57 trên điện thoại cùng mạng hoặc nhấn `a` khi đã mở máy ảo Android.
 
+## Duyệt UIGiaHuy
+
+[Xem checklist kiểm thử UI bổ sung](review/UIGiaHuy.md). Các thay đổi chỉ sử dụng fixture frontend; không cần kết nối backend.
+
 ## Duyệt Phase 7 · Hồi quy frontend
 
 Chạy `npm.cmd test` để kiểm tra toàn bộ nghiệp vụ frontend. Báo cáo có hướng dẫn thử ba vai trò trên cùng một phiên, ảnh hai kích thước, cách chạy lại kịch bản giao diện và đối chiếu FR-01–26, TC-01–20. [Bàn giao Phase 7](review/phase-7/README.md)
@@ -35,7 +39,7 @@ Frontend dùng mốc nhắc mẫu **30 phút trước giờ bắt đầu**. App 
 4. Mở đúng phòng → **Lập lịch bảo trì** → nhập khoảng thời gian trùng booking và lý do → **Kiểm tra xung đột**. Quay lại để sửa hoặc đóng mà chưa ghi dữ liệu. Bấm **Xác nhận đóng phòng** để lưu. Các lịch đã lưu xuất hiện trong chi tiết phòng và có thể mở lại để sửa.
 5. Đăng nhập lại bằng tài khoản sinh viên đã đặt phòng. Kiểm tra booking ở **Lịch sử** và xem phòng, tầng, thời gian cùng lý do trong **Thông báo**. Khoảng liền kề vẫn có thể đặt nếu còn trống.
 
-Các số đếm phản ánh danh mục toàn thư viện. **Hoạt động** đếm phòng đang mở khóa, **Đang bảo trì** đếm phòng có khoảng bảo trì tại thời điểm hiện tại. Bản duyệt ghi thông báo vào bộ nhớ ngay sau khi lưu, kể cả khi lập bảo trì có kế hoạch sát giờ. Dữ liệu chỉ chia sẻ giữa các vai trò trong cùng phiên app.
+Các số đếm phản ánh danh mục toàn thư viện. **Hoạt động** đếm phòng đang mở khóa và không có bảo trì hiện tại; **Đang bảo trì** đếm phòng có khoảng bảo trì tại thời điểm hiện tại. Bộ lọc **Sắp bảo trì** tìm phòng có lịch bảo trì trong tương lai. Bản duyệt ghi thông báo vào bộ nhớ ngay sau khi lưu, kể cả khi lập bảo trì có kế hoạch sát giờ. Dữ liệu chỉ chia sẻ giữa các vai trò trong cùng phiên app.
 
 ## Duyệt đặt phòng nhóm bằng fixture
 

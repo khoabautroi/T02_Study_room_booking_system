@@ -3,10 +3,10 @@ import type { Session } from "../features/auth/authService";
 export type Tab = "Khám phá" | "Lịch đặt" | "Thông báo" | "Hồ sơ";
 import type { Selection } from "../features/rooms/roomService";
 type Destination = { kind: "home" | "bookings" | "notifications" } | { kind: "booking"; selection: Selection };
-type Screen = { kind: "tab"; tab: Tab } | { kind: "admin" } |
+type Screen = { kind: "tab"; tab: Tab; bookingId?: string } | { kind: "admin" } |
   { kind: "login"; next: Destination; origin: Tab } | { kind: "room" | "continue"; selection: Selection; notice?: string };
 type State = { session: Session | null; screen: Screen; history: Tab[] };
-type Event = { type: "tab"; tab: Tab } | { type: "room"; selection: Selection } |
+type Event = { type: "notification-booking"; id: string } | { type: "tab"; tab: Tab } | { type: "room"; selection: Selection } |
   { type: "login" | "continue" | "logout" } | { type: "back"; notice?: string } | { type: "verified"; session: Session };
 export const initialState: State = { session: null, screen: { kind: "tab", tab: "Khám phá" }, history: [] };
 const home: Screen = { kind: "tab", tab: "Khám phá" };
@@ -52,6 +52,10 @@ export function navigate(state: State, event: Event): State {
       const next: Destination = { kind: "booking", selection: screen.selection };
       return { ...state, screen: session ? destination(next, session) : { kind: "login", origin: tab, next } };
     }
+    case "notification-booking":
+      if (session?.role !== "student" || screen.kind !== "tab" || screen.tab !== "Thông báo") return state;
+      return { ...state, history: [...state.history.filter(t => t !== "Lịch đặt" && t !== "Thông báo"), "Thông báo"],
+        screen: { kind: "tab", tab: "Lịch đặt", bookingId: event.id } };
     case "tab": {
       if (session?.role === "librarian" || tab === event.tab) return state;
       if (!session && (event.tab === "Lịch đặt" || event.tab === "Thông báo")) {

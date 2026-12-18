@@ -10,6 +10,7 @@ import { Choice } from "../../shared/Choice";
 import { a, FilterButton } from "./adminControls";
 import { AdminBookings } from "./AdminBookings";
 import { MaintenanceForm, RoomForm } from "./AdminForms";
+import { matchesRoomStatus, roomFilters, roomMaintenance, type RoomFilter } from "./adminUi";
 import { periodRange, type Period, type Review } from "./adminService";
 
 type Page = { kind: "list" | "add" | "bookings" } | { kind: "room" | "edit"; id: string } | { kind: "maintenance"; id: string; period?: Period };
@@ -19,7 +20,7 @@ export function AdminDashboard({ session, onLogout }: { session: Session; onLogo
   const [search, setSearch] = useState("");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [floor, setFloor] = useState(0);
-  const [status, setStatus] = useState("Tất cả trạng thái");
+  const [status, setStatus] = useState<RoomFilter>("Tất cả trạng thái");
   const [review, setReview] = useState<Review | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
@@ -51,8 +52,10 @@ export function AdminDashboard({ session, onLogout }: { session: Session; onLogo
     try { admin.removeRoom(session,room.id); go({ kind: "list" }, "Đã xóa phòng " + room.number + "."); }
     catch (err) { setDeleting(false); setError((err as Error).message); }
   }
+  const statusFor = (id: string) => roomMaintenance(admin.periodsFor(id), now);
+  const active = model.rooms.filter(r => matchesRoomStatus(r, admin.periodsFor(r.id), now, "Hoạt động")).length;
   const filtered = model.rooms.filter(r => (!floor || r.floor === floor) && r.number.toLowerCase().includes(search.trim().toLowerCase()) &&
-    (status === "Tất cả trạng thái" || (status === "Đã khóa") === r.locked));
+    matchesRoomStatus(r, admin.periodsFor(r.id), now, status));
   if (page.kind === "bookings") return <AdminBookings session={session} onExit={() => go({ kind: "list" })} />;
   const filterCount = Number(floor !== 0) + Number(status !== "Tất cả trạng thái");
   const backLabel = review ? "Quay lại chỉnh sửa" : "Trở lại";
@@ -63,7 +66,7 @@ export function AdminDashboard({ session, onLogout }: { session: Session; onLogo
       {page.kind === "list" && <>
         <View style={a.hero}><Text style={a.heroMeta}>StudySpace · Thủ thư</Text>
           <Text accessibilityRole="header" style={a.heroTitle}>Bảng điều hành thư viện</Text>
-          <View style={a.metrics}>{[["Tổng phòng",model.total],["Hoạt động",model.active],["Đã khóa",model.locked],["Đang bảo trì",model.maintenance]].map(([label,value]) =>
+          <View style={a.metrics}>{[["Tổng phòng",model.total],["Hoạt động",active],["Đã khóa",model.locked],["Đang bảo trì",model.maintenance]].map(([label,value]) =>
             <View key={label} style={a.metric}><Text style={a.value}>{value}</Text><Text style={a.caption}>{label}</Text></View>)}</View>
         </View>
         <View style={s.pair}>
@@ -76,17 +79,19 @@ export function AdminDashboard({ session, onLogout }: { session: Session; onLogo
         </View>
         {filtersOpen && <View style={a.filterBody}>
           <View style={a.row}>{[0,1,2].map(n => <Choice key={n} label={n ? "Tầng " + n : "Cả hai tầng"} selected={floor === n} onPress={() => setFloor(n)} />)}</View>
-          <View style={a.row}>{["Tất cả trạng thái","Hoạt động","Đã khóa"].map(st => <Choice key={st} label={st} selected={status === st} onPress={() => setStatus(st)} />)}</View>
+          <View style={a.row}>{roomFilters.map(st => <Choice key={st} label={st} selected={status === st} onPress={() => setStatus(st)} />)}</View>
         </View>}
         {[1,2].map(level => {
           const rows = filtered.filter(r => r.floor === level);
           return !!rows.length && <View key={level} style={a.section}><Text style={s.date}>Tầng {level}</Text>
-            {rows.map(r => <Pressable key={r.id} accessibilityRole="button" accessibilityLabel={"Phòng " + r.number + ", tầng " + level}
+            {rows.map(r => { const { current, upcoming } = statusFor(r.id); return <Pressable key={r.id} accessibilityRole="button" accessibilityLabel={"Phòng " + r.number + ", tầng " + level}
               style={({ pressed }) => [a.roomRow, pressed && s.pressed]} onPress={() => go({ kind: "room", id: r.id })}>
               <View style={a.tile}><Text style={a.number}>{r.number}</Text></View><View style={a.grow}>
-                <Text style={s.label}>{r.locked ? "Đã khóa" : "Hoạt động"} · {r.capacity} chỗ</Text>
+                <Text style={s.label}>{r.locked ? "Đã khóa" : current ? "Đang bảo trì" : "Hoạt động"} · {r.capacity} chỗ</Text>
+                {current && <Text style={s.warning}>Đang bảo trì · {periodRange(current.start,current.end)}</Text>}
+                {upcoming && <Text style={s.body}>Sắp bảo trì · {periodRange(upcoming.start,upcoming.end)}</Text>}
                 <Text style={s.body}>{r.equipment.join(" · ") || "Chưa có thiết bị"}</Text></View><Icon name="open" size={22} />
-            </Pressable>)}</View>;
+            </Pressable>; })}</View>;
         })}
         {!filtered.length && <Text style={s.body}>Không có phòng phù hợp.</Text>}
         {!!notices.length && <View style={a.section}>{notices.map(item => <View key={item.id}>
@@ -100,7 +105,7 @@ export function AdminDashboard({ session, onLogout }: { session: Session; onLogo
         <View style={a.hero}>
           <View style={a.sectionTitle}>
             <Text accessibilityRole="header" style={[a.heroTitle, a.grow]}>Phòng {room.number}</Text>
-            <Text style={a.status}>{room.locked ? "Đã khóa" : "Hoạt động"}</Text>
+            <Text style={a.status}>{room.locked ? "Đã khóa" : statusFor(room.id).current ? "Đang bảo trì" : "Hoạt động"}</Text>
           </View>
           <Text style={a.heroMeta}>Tầng {room.floor} · {room.capacity} chỗ</Text>
           <Text style={a.heroMeta}>{room.equipment.join(" · ") || "Chưa có thiết bị"}</Text>
@@ -130,7 +135,7 @@ export function AdminDashboard({ session, onLogout }: { session: Session; onLogo
           {periods.map(p => <Pressable key={p.id} accessibilityRole="button" accessibilityLabel={"Sửa bảo trì " + periodRange(p.start,p.end)}
             style={({ pressed }) => [a.roomRow, pressed && s.pressed]} onPress={() => go({ kind: "maintenance", id: room.id, period: p })}><View style={a.grow}>
               <Text style={s.label}>{periodRange(p.start,p.end)}</Text>
-              <Text style={s.body}>{p.urgent ? "Khẩn cấp" : "Có kế hoạch"} · {p.reason}</Text></View><View style={a.edit}><Icon name="edit" color="#244FB6" size={17} /><Text style={a.link}>Sửa</Text></View></Pressable>)}</View>
+              <Text style={s.body}>{p.start <= now ? "Đang bảo trì" : "Sắp bảo trì"} · {p.urgent ? "Khẩn cấp" : "Có kế hoạch"} · {p.reason}</Text></View><View style={a.edit}><Icon name="edit" color="#244FB6" size={17} /><Text style={a.link}>Sửa</Text></View></Pressable>)}</View>
       </>}
       {page.kind === "maintenance" && room && <MaintenanceForm session={session} room={room} period={page.period} review={review}
         onReview={setReview} onSaved={() => go({ kind: "room", id: room.id }, "Đã lưu lịch bảo trì.")} />}

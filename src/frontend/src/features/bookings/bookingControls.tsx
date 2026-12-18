@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { theme as t } from "../../shared/theme";
 import { Pressable, Text, TextInput, View, type TextInputProps } from "react-native";
 import { Icon, type IconName } from "../../shared/Icon";
 import { s } from "./bookingStyles";
@@ -14,7 +16,7 @@ type ActionProps = {
 };
 
 export function Action({ icon, label, caption, onPress, compact, secondary, danger, disabled = false }: ActionProps) {
-  const color = disabled ? "#525F74" : !secondary ? "#FFFFFF" : danger ? "#A33238" : "#244FB6";
+  const color = disabled ? "#525F74" : !secondary ? "#FFFFFF" : danger ? "#A33238" : t.primaryDark;
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }}
       disabled={disabled} onPress={onPress}
@@ -29,11 +31,14 @@ export function Action({ icon, label, caption, onPress, compact, secondary, dang
 }
 
 export function Field({ label, caption, ...props }: TextInputProps & { label: string; caption?: string }) {
+  const [focused, setFocused] = useState(false);
   return (
     <View style={s.field}>
       <Text style={s.label}>{caption ?? label}</Text>
       <TextInput accessibilityLabel={label} autoCapitalize="none" autoCorrect={false}
-        style={s.input} {...props} />
+        placeholderTextColor={t.muted} {...props} style={[s.input, props.style, focused && s.focusedInput]}
+        onFocus={event => { setFocused(true); props.onFocus?.(event); }}
+        onBlur={event => { setFocused(false); props.onBlur?.(event); }} />
     </View>
   );
 }

@@ -8,7 +8,7 @@ export type Period = { id: string; roomId: string; start: number; end: number; r
 export type PeriodInput = Omit<Period, "id" | "version">;
 export type Occupant = { kind: "booking" | "hold"; id: string; owner: string; start: number; end: number };
 export type Review = { period: Period; previousVersion: number; affected: Occupant[] };
-type Notice = PeriodInput & { id: string; room: string; floor: number; owner: string; createdAt: number };
+type Notice = PeriodInput & { id: string; room: string; floor: number; owner: string; bookingIds: string[]; createdAt: number };
 type Occupancy = {
   list: (room: CatalogRoom) => Occupant[];
   rename: (room: CatalogRoom, next: RoomInput) => void;
@@ -42,7 +42,7 @@ export class AdminService {
     return this.periods.filter(p => p.roomId === roomId).sort((a,b) => a.start - b.start).map(p => ({ ...p }));
   }
   notifications(session: Session) {
-    return this.notices.filter(n => session.role === "student" && n.owner === session.id).map(n => ({ ...n }));
+    return this.notices.filter(n => session.role === "student" && n.owner === session.id).map(n => ({ ...n, bookingIds: [...n.bookingIds] }));
   }
   dashboard(session: Session) {
     this.authorize(session);
@@ -114,7 +114,7 @@ export class AdminService {
     // All fixture writes below are synchronous; no observer can see a partially applied closure.
     this.periods = [...this.periods.filter(p => p.id !== period.id), { ...period }];
     this.occupancy.cancel(affected);
-    for (const owner of owners) this.notices.unshift({ ...period, room: room.number, floor: room.floor, owner, createdAt,
+    for (const owner of owners) this.notices.unshift({ ...period, room: room.number, floor: room.floor, owner, createdAt, bookingIds: affected.filter(x => x.kind === "booking" && x.owner === owner).map(x => x.id),
       id: period.id + "-" + period.version + "-" + owner });
   }
 }
