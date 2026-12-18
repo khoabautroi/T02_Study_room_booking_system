@@ -61,9 +61,27 @@ Only public room search and details can omit these checks. The API loads the cur
 Start with `python main.py` after setting backend-only environment variables outside the repository. Health remains available without auth configuration.
 
 - AUTH_MONGO_URI for MongoDB Atlas, AUTH_DB (default studyspace), AUTH_SECRET (at least 32 random bytes, same secret across workers).
-- SMTP_HOST, SMTP_PORT (587 by default), SMTP_FROM and, when required, SMTP_USER and SMTP_PASSWORD. Non-loopback hosts require STARTTLS.
+- EMAIL_PROVIDER=smtp (default, for the local relay) uses SMTP_HOST, SMTP_PORT (587 by default), SMTP_FROM and, when required, SMTP_USER and SMTP_PASSWORD. Non-loopback hosts require STARTTLS.
 - AUTH_STUDENT_DOMAIN can add an approved student domain. AUTH_STAFF_DOMAIN defaults to hcmus.edu.vn. student.hcmus.edu.vn is accepted by default.
 - Provision accounts in the **accounts** collection. Normalize email to lowercase and keep it unique. PA3 accounts have an ObjectId, role Student or Admin, createdAt, and a studentId string for students. The sandbox also accepts string IDs with a configured role and email. Bare sandbox tokenHash records cannot sign in. Only trusted staff may assign roles.
 - The service creates a unique sparse email index and an expiry index on **auth_codes**. Allow index creation. Only keyed digests of codes are stored. Server-side expiration is enforced independently of MongoDB cleanup.
 
-Implementation defaults for this PR are five minutes and five attempts per OTP and one hour per JWT. A fresh request after cooldown replaces the previous challenge. Signing out discards the in-memory token. Test the actual SMTP relay, Atlas and mobile network before deployment.
+Implementation defaults for this PR are five minutes and five attempts per OTP and one hour per JWT. A fresh request after cooldown replaces the previous challenge. Signing out discards the in-memory token. Test actual delivery, Atlas and the mobile network before release.
+
+## Shared staging on Render
+
+In the backend web service, set these environment variables privately. Replace all placeholders. Never put these values in Expo, screenshots, issues or source control.
+
+```dotenv
+AUTH_MONGO_URI=<Atlas application connection string>
+AUTH_DB=studyspace
+AUTH_SECRET=<persistent random secret of at least 32 bytes>
+EMAIL_PROVIDER=brevo
+BREVO_API_KEY=<Brevo API key, not an SMTP key>
+BREVO_FROM=<verified sender address>
+```
+
+- **Atlas (#8)** — Use the existing team database name if different. Grant the backend database user access to that database and allow the backend outbound addresses. Confirm the same database contains accounts, rooms, slots and bookings. Changing configuration does not migrate data. Do not run the fixture reset on shared infrastructure. KHOA_BOOKING_MONGO_URI is for the isolated seed CLI only. Omit it from Render.
+- **Delivery (#9)** — Verify the sender in Brevo and enable transactional email. Select brevo explicitly. The backend calls POST https://api.brevo.com/v3/smtp/email over HTTPS. It does not fall back to SMTP. A rejected request or timeout invalidates that challenge and returns 503. Provider acceptance does not guarantee inbox delivery.
+- **Deploy (#11)** — Redeploy the backend after setting secrets. Keep AUTH_SECRET stable across instances. For local development only, put the same variables in the ignored src/backend/.env and run python -m uvicorn main:app --env-file .env from src/backend.
+- **Verify (#9)** — Use an enabled account with a real approved inbox. POST /api/v1/auth/request-otp returns 202 even for an unknown account. Check the inbox and Brevo transactional logs. Verify the code once, call /api/v1/auth/me with the Bearer token, and check student access to /api/v1/bookings/notices returns 403. Repeat with an authorized admin. Do not share codes or tokens.

@@ -4,7 +4,11 @@ import argparse
 import os
 from datetime import date, datetime, time
 
-from .service import DB_NAME, LOCAL, database
+from pymongo import MongoClient
+
+from .service import LOCAL
+
+DB_NAME = "studyspace_pa5_khoa_bookings"
 
 
 def reset(db, day):
@@ -66,5 +70,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not os.getenv("KHOA_BOOKING_MONGO_URI"):
         parser.error("Set KHOA_BOOKING_MONGO_URI to a dedicated test instance")
-    reset(database(), args.day)
+    if os.getenv("AUTH_DB", "studyspace") == DB_NAME:
+        parser.error("Refusing to reset the configured application database")
+    with MongoClient(os.environ["KHOA_BOOKING_MONGO_URI"], tz_aware=True,
+                     serverSelectionTimeoutMS=5000) as client:
+        reset(client[DB_NAME], args.day)
     print(f"R201 ready for {args.day} in {DB_NAME}")

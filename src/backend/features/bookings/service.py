@@ -1,28 +1,15 @@
 """StudySpace booking transactions. Times in MongoDB are UTC."""
 
-import os
 from datetime import UTC, datetime, time, timedelta, timezone
-from functools import lru_cache
 from uuid import uuid4
 
 from fastapi import HTTPException
-from pymongo import MongoClient
 from pymongo.errors import DuplicateKeyError
 
 from features.auth.api import check_owner
-from features.auth.api import database as shared_database
+from features.auth.api import database as database
 
 LOCAL = timezone(timedelta(hours=7))
-DB_NAME = "studyspace_pa5_khoa_bookings"
-
-
-@lru_cache
-def database():
-    if not os.getenv("KHOA_BOOKING_MONGO_URI"):
-        return shared_database()
-    return MongoClient(
-        os.environ["KHOA_BOOKING_MONGO_URI"], tz_aware=True, serverSelectionTimeoutMS=5000
-    )[DB_NAME]
 
 
 def server_time():
