@@ -130,3 +130,124 @@ def test_locked_room_rejected_even_with_stale_selection(http, db):
     locked = dict(INTERVAL, roomId="R203")
     assert http.post("/api/v1/bookings/hold", json=locked, headers=student).status_code == 409
     assert db.bookings.count_documents({}) == 0
+
+
+def reserve(http, student, interval):
+    claim = http.post("/api/v1/bookings/hold", json=interval, headers=student)
+    assert claim.status_code == 201, claim.text
+    result = http.post(
+        "/api/v1/bookings/confirm",
+        headers=student,
+        json={
+            "holdId": claim.json()["holdId"],
+            "participantIds": STUDENTS,
+        },
+    )
+    assert result.status_code == 201, result.text
+    return result.json()["bookingId"]
+
+
+ADMIN_LIST = "/api/v1/admin/bookings"
+MAINTENANCE = "/api/v1/admin/maintenance"
+NOTICES = "/api/v1/bookings/maintenance-notices"
+CLOSURE = dict(INTERVAL, reason="Projector repair")
+
+
+def test_r201_search_login_confirm_review_and_refresh(http, db):
+    assert read(http)["blocks"] == []
+    student = login(http, db)
+    booking_id = reserve(http, student, INTERVAL)
+    admin = login(http, db, "L1")
+    other = login(http, db, "99000002")
+    params = {"roomId": "R201", "day": DAY}
+    assert http.get(ADMIN_LIST, headers=student, params=params).status_code == 403
+    assert http.post(MAINTENANCE, headers=student, json=CLOSURE).status_code == 403
+    bookings = http.get(ADMIN_LIST, headers=admin, params=params).json()
+    assert [item["bookingId"] for item in bookings] == [booking_id]
+    assert bookings[0]["participantIds"] == STUDENTS
+    assert [item["kind"] for item in read(http)["blocks"]] == ["booking", "booking"]
+    preview = http.post(MAINTENANCE, headers=admin, json=CLOSURE)
+    assert preview.status_code == 409
+    warning = preview.json()["detail"]
+    assert [row["id"] for row in warning["affected"]] == [booking_id]
+    assert db.maintenance.count_documents({}) == 0
+    assert db.bookings.find_one()["status"] == "confirmed"
+    assert http.get(NOTICES, headers=student).json() == []
+    confirmation = dict(CLOSURE, reviewKey=warning["reviewKey"])
+    saved = http.post(MAINTENANCE, headers=admin, json=confirmation)
+    assert saved.status_code == 201, saved.text
+    assert db.bookings.find_one()["status"] == "cancelled"
+    assert http.get(NOTICES, headers=other).json() == []
+    notices = http.get(NOTICES, headers=student).json()
+    assert len(notices) == 1
+    assert notices[0]["roomId"] == "R201" and notices[0]["floor"] == 2
+    assert notices[0]["start"] == int(START.timestamp() * 1000)
+    assert notices[0]["end"] == int((START + timedelta(hours=2)).timestamp() * 1000)
+    assert [row["kind"] for row in read(http)["blocks"]] == ["maintenance"] * 2
+    assert http.post("/api/v1/bookings/hold", headers=other, json=INTERVAL).status_code == 409
+    assert http.post(MAINTENANCE, headers=admin, json=confirmation).status_code == 409
+    assert db.maintenance_notices.count_documents({}) == 1
+    print("R201", DAY, "10:00-12:00 UTC+7", "booking", booking_id, "closure", saved.json()["id"])
+
+
+def test_stale_review_does_not_cancel_new_booking(http, db):
+    student = login(http, db)
+    admin = login(http, db, "L1")
+    hold = http.post("/api/v1/bookings/hold", headers=student, json=INTERVAL).json()
+    preview = http.post(MAINTENANCE, headers=admin, json=CLOSURE).json()["detail"]
+    assert preview["affected"][0]["kind"] == "hold"
+    assert (
+        http.post(
+            "/api/v1/bookings/confirm",
+            headers=student,
+            json={"holdId": hold["holdId"], "participantIds": STUDENTS},
+        ).status_code
+        == 201
+    )
+    stale = http.post(
+        MAINTENANCE, headers=admin, json=dict(CLOSURE, reviewKey=preview["reviewKey"])
+    )
+    assert stale.status_code == 409
+    assert stale.json()["detail"]["affected"][0]["kind"] == "booking"
+    assert db.bookings.find_one()["status"] == "confirmed"
+    assert db.maintenance_notices.count_documents({}) == 0
+
+
+def test_mixed_conflict_releases_whole_reservations(http, db):
+    student = login(http, db)
+    other = login(http, db, "99000002")
+    admin = login(http, db, "L1")
+    reserve(http, student, dict(INTERVAL, startHour=9, endHour=11))
+    hold = http.post(
+        "/api/v1/bookings/hold", headers=other, json=dict(INTERVAL, startHour=11, endHour=13)
+    ).json()
+    urgent = dict(CLOSURE, urgent=True)
+    warning = http.post(MAINTENANCE, headers=admin, json=urgent).json()["detail"]
+    assert len(warning["affected"]) == 2
+    result = http.post(
+        MAINTENANCE, headers=admin, json=dict(urgent, reviewKey=warning["reviewKey"])
+    )
+    assert result.status_code == 201, result.text
+    assert result.json()["notifiedOwners"] == 1
+    assert http.get(NOTICES, headers=student).json()[0]["urgent"]
+    assert http.get(NOTICES, headers=other).json() == []
+    assert (
+        http.post(
+            "/api/v1/bookings/confirm",
+            headers=other,
+            json={"holdId": hold["holdId"], "participantIds": STUDENTS},
+        ).status_code
+        == 409
+    )
+    assert db.slots.count_documents({}) == 2
+    assert [row["kind"] for row in read(http)["blocks"]] == ["maintenance"] * 2
+
+
+def test_free_room_and_expired_hold_do_not_need_review(http, db, clock):
+    student = login(http, db)
+    admin = login(http, db, "L1")
+    assert http.post("/api/v1/bookings/hold", headers=student, json=INTERVAL).status_code == 201
+    clock[0] += timedelta(minutes=5)
+    result = http.post(MAINTENANCE, headers=admin, json=CLOSURE)
+    assert result.status_code == 201 and result.json()["affectedCount"] == 0
+    assert db.maintenance_notices.count_documents({}) == 0
