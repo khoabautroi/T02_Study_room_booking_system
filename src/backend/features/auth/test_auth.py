@@ -1,10 +1,12 @@
 """Offline integration checks with real SMTP on loopback and an isolated Mongo double."""
+import json
 import re
 import secrets
 import socket
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from queue import Queue
+from unittest.mock import MagicMock, Mock
 
 import mongomock
 import pytest
@@ -40,6 +42,7 @@ def fixtures():
 
 @pytest.fixture
 def lab(monkeypatch):
+    monkeypatch.setenv("EMAIL_PROVIDER", "smtp")
     db = fixtures()
     app = FastAPI()
     app.include_router(api.router)
@@ -157,13 +160,79 @@ def test_pa3_account(lab):
     assert c.get("/student").json() == "99000001"
 
 
+@pytest.fixture
+def mail_api(monkeypatch):
+    monkeypatch.setenv("EMAIL_PROVIDER", "brevo")
+    monkeypatch.setenv("BREVO_API_KEY", "test-key")
+    monkeypatch.setenv("BREVO_FROM", "sender@example.test")
+    transport = Mock()
+    response = MagicMock()
+    response.__enter__.return_value = response
+    response.status = 201
+    transport.return_value.getresponse.return_value = response
+    monkeypatch.setattr(api, "HTTPSConnection", transport)
+    return transport, response
+
+
+def test_brevo_login(lab, mail_api):
+    client, _, inbox = lab
+    transport, _ = mail_api
+    assert client.post(REQUEST, json={"email": EMAIL}).status_code == 202
+    transport.assert_called_once_with("api.brevo.com", timeout=10)
+    conn = transport.return_value
+    conn.close.assert_called_once()
+    call = conn.request.call_args
+    assert call.args == ("POST", "/v3/smtp/email")
+    assert call.kwargs["headers"]["api-key"] == "test-key"
+    payload = json.loads(call.kwargs["body"])
+    assert payload["to"] == [{"email": EMAIL}]
+    assert payload["sender"]["email"] == "sender@example.test"
+    code = re.search(r"code is (\d{6})\.", payload["textContent"])[1]
+    assert verify(client, code).status_code == 200
+    assert verify(client, code).status_code == 401
+    assert inbox.mail.empty()
+
+
+@pytest.mark.parametrize("failure", [302, 401, 429, 503, "timeout", "no_key", "no_sender"])
+def test_brevo_failure(lab, mail_api, monkeypatch, failure):
+    client, db, inbox = lab
+    transport, response = mail_api
+    if failure == "timeout":
+        transport.return_value.request.side_effect = TimeoutError
+    elif failure == "no_key":
+        monkeypatch.delenv("BREVO_API_KEY")
+    elif failure == "no_sender":
+        monkeypatch.delenv("BREVO_FROM")
+    else:
+        response.status = failure
+    result = client.post(REQUEST, json={"email": EMAIL})
+    assert result.status_code == 503
+    assert result.json() == {"detail": "Email delivery failed"}
+    assert db.auth_codes.count_documents({}) == 0
+    assert inbox.mail.empty()
+
+
+def test_booking_and_auth_share_atlas(monkeypatch):
+    from features.bookings import service
+    monkeypatch.setenv("AUTH_MONGO_URI", "mongodb://localhost")
+    monkeypatch.setenv("AUTH_DB", "studyspace_integration")
+    monkeypatch.setenv("KHOA_BOOKING_MONGO_URI", "invalid-fixtures-only")
+    monkeypatch.setattr(api, "MongoClient", mongomock.MongoClient)
+    api.database.cache_clear()
+    try:
+        assert service.database() is api.database()
+        assert service.database().name == "studyspace_integration"
+    finally:
+        api.database.cache_clear()
+
+
 if __name__ == "__main__":
     # Opt-in loopback demo. No real recipients, Atlas credentials or fixed codes.
     import os
     import uvicorn
     from main import app
 
-    os.environ.update(AUTH_SECRET=secrets.token_hex(32), SMTP_HOST="127.0.0.1",
+    os.environ.update(EMAIL_PROVIDER="smtp", AUTH_SECRET=secrets.token_hex(32), SMTP_HOST="127.0.0.1",
                       SMTP_PORT="18026", SMTP_USER="", SMTP_FROM="demo@example.test",
                       AUTH_STAFF_DOMAIN="hcmus.edu.vn")
     store = fixtures()
