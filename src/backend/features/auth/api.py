@@ -1,6 +1,7 @@
 """StudySpace UC-05. Accounts are provisioned server-side."""
 import hashlib
 import hmac
+import json
 import os
 import re
 import secrets
@@ -9,6 +10,7 @@ import ssl
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 from functools import lru_cache
+from http.client import HTTPException as MailProtocolError, HTTPSConnection
 from typing import Literal
 
 import jwt
@@ -94,7 +96,37 @@ def identity(account):
     return User(id=identifier, role=account["role"])
 
 
+def send_brevo(email, code):
+    # Fixed HTTPS destination. Do not follow redirects, log the payload or retry
+    # ambiguous failures via SMTP (the provider may have accepted the message).
+    key = os.environ["BREVO_API_KEY"].strip()
+    sender = os.environ["BREVO_FROM"].strip()
+    if not key or not sender:
+        raise ValueError("Missing Brevo configuration")
+    payload = {
+        "sender": {"name": "StudySpace", "email": sender},
+        "to": [{"email": email}],
+        "subject": "StudySpace sign-in",
+        "textContent": f"Your StudySpace code is {code}. It expires in 5 minutes.",
+    }
+    connection = HTTPSConnection("api.brevo.com", timeout=10)
+    try:
+        connection.request("POST", "/v3/smtp/email", body=json.dumps(payload),
+                           headers={"api-key": key, "Content-Type": "application/json",
+                                    "Accept": "application/json"})
+        with connection.getresponse() as response:
+            if response.status != 201:
+                raise OSError("Email provider rejected request")
+    finally:
+        connection.close()
+
+
 def send(email, code):
+    provider = os.getenv("EMAIL_PROVIDER", "smtp").strip().lower()
+    if provider == "brevo":
+        return send_brevo(email, code)
+    if provider != "smtp":
+        raise ValueError("Unsupported email provider")
     msg = EmailMessage()
     msg["From"] = os.environ["SMTP_FROM"]
     msg["To"] = email
@@ -136,7 +168,7 @@ def request_otp(body: Request, db=Depends(database)):
                             headers={"Retry-After": str(COOLDOWN)}) from None
     try:
         send(email, code)
-    except (KeyError, OSError, ValueError, smtplib.SMTPException):
+    except (KeyError, OSError, ValueError, MailProtocolError, smtplib.SMTPException):
         db.auth_codes.delete_one({"_id": email, "nonce": nonce})
         raise HTTPException(503, "Email delivery failed") from None
     return result
