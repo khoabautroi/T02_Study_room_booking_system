@@ -1,5 +1,13 @@
 # StudySpace sign-in and API permissions · #9
 
+## First sign-in (UC-05)
+
+1. Request a code using an eight-digit MSSV followed by `@student.hcmus.edu.vn`. New students do not need a preloaded account. The server stores a temporary challenge and sends the code before creating any account.
+2. Verify the six-digit code within five minutes. The server consumes the challenge once, takes the MSSV from the verified address, creates a Student with a UTC creation time, and issues a JWT. Check `GET /api/v1/auth/me`. A later login reuses the same account.
+3. Disabled accounts cannot re-register. Unrecognized staff addresses, aliases and additional domains cannot self-register. An existing ID binding or an account created during verification blocks enrollment. Never grant a role based on a client-supplied value.
+
+For a local first-login test, use `99000002@student.hcmus.edu.vn` in the isolated demo below. Read the code in the demo terminal. For real delivery, restart the backend with the staging settings below and use a mailbox you control. Never send test messages to the synthetic addresses via Brevo.
+
 ## Try without Atlas or an email account
 
 Use Python 3.12. In a virtual environment, start in `src/backend`.
@@ -24,7 +32,7 @@ Prefix **/api/v1/auth**. Use JSON and HTTPS for deployed traffic.
 
 | Method and path | Input | Result |
 | --- | --- | --- |
-| POST /request-otp | `{"email":"99000001@student.hcmus.edu.vn"}` | 202 with retryAfter in seconds. Only approved accounts receive mail. |
+| POST /request-otp | `{"email":"99000001@student.hcmus.edu.vn"}` | 202 with retryAfter in seconds. Eligible first-time students and active accounts receive mail. Acknowledgement alone does not prove delivery. |
 | POST /verify-otp | Same email plus a string field named code containing the six digits | 200 with accessToken, tokenType Bearer, user.id and user.role |
 | GET /me | Authorization header | 200 with id and role read from the account |
 
@@ -63,7 +71,7 @@ Start with `python main.py` after setting backend-only environment variables out
 - AUTH_MONGO_URI for MongoDB Atlas, AUTH_DB (default studyspace), AUTH_SECRET (at least 32 random bytes, same secret across workers).
 - EMAIL_PROVIDER=smtp (default, for the local relay) uses SMTP_HOST, SMTP_PORT (587 by default), SMTP_FROM and, when required, SMTP_USER and SMTP_PASSWORD. Non-loopback hosts require STARTTLS.
 - AUTH_STUDENT_DOMAIN can add an approved student domain. AUTH_STAFF_DOMAIN defaults to hcmus.edu.vn. student.hcmus.edu.vn is accepted by default.
-- Provision accounts in the **accounts** collection. Normalize email to lowercase and keep it unique. PA3 accounts have an ObjectId, role Student or Admin, createdAt, and a studentId string for students. The sandbox also accepts string IDs with a configured role and email. Bare sandbox tokenHash records cannot sign in. Only trusted staff may assign roles.
+- Staff must be provisioned in **accounts** by an administrator. Normalize email to lowercase and keep it unique. PA3 accounts have an ObjectId, role Student or Admin, createdAt, and a studentId string for students. The sandbox also accepts string IDs with a configured role and email. Bare sandbox tokenHash records cannot sign in. Only trusted staff may assign roles.
 - The service creates a unique sparse email index and an expiry index on **auth_codes**. Allow index creation. Only keyed digests of codes are stored. Server-side expiration is enforced independently of MongoDB cleanup.
 
 Implementation defaults for this PR are five minutes and five attempts per OTP and one hour per JWT. A fresh request after cooldown replaces the previous challenge. Signing out discards the in-memory token. Test actual delivery, Atlas and the mobile network before release.
@@ -84,4 +92,4 @@ BREVO_FROM=<verified sender address>
 - **Atlas (#8)** — Use the existing team database name if different. Grant the backend database user access to that database and allow the backend outbound addresses. Confirm the same database contains accounts, rooms, slots and bookings. Changing configuration does not migrate data. Do not run the fixture reset on shared infrastructure. KHOA_BOOKING_MONGO_URI is for the isolated seed CLI only. Omit it from Render.
 - **Delivery (#9)** — Verify the sender in Brevo and enable transactional email. Select brevo explicitly. The backend calls POST https://api.brevo.com/v3/smtp/email over HTTPS. It does not fall back to SMTP. A rejected request or timeout invalidates that challenge and returns 503. Provider acceptance does not guarantee inbox delivery.
 - **Deploy (#11)** — Redeploy the backend after setting secrets. Keep AUTH_SECRET stable across instances. For local development only, put the same variables in the ignored src/backend/.env and run python -m uvicorn main:app --env-file .env from src/backend.
-- **Verify (#9)** — Use an enabled account with a real approved inbox. POST /api/v1/auth/request-otp returns 202 even for an unknown account. Check the inbox and Brevo transactional logs. Verify the code once, call /api/v1/auth/me with the Bearer token, and check student access to /api/v1/bookings/notices returns 403. Repeat with an authorized admin. Do not share codes or tokens.
+- **Verify (#9)** — Use your own eligible university mailbox, with or without an existing student account. POST /api/v1/auth/request-otp returns 202 even for an unknown account. Check the inbox and Brevo transactional logs. Verify the code once, call /api/v1/auth/me with the Bearer token, and check student access to /api/v1/bookings/notices returns 403. Repeat with an authorized admin. Do not share codes or tokens.

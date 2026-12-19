@@ -226,6 +226,88 @@ def test_booking_and_auth_share_atlas(monkeypatch):
         api.database.cache_clear()
 
 
+NEW = "99000002@student.hcmus.edu.vn"
+
+
+def test_first_login_then_return(lab):
+    client, db, _ = lab
+    code = request(lab, NEW)
+    assert db.accounts.count_documents({"email": NEW}) == 0
+    assert client.post(REQUEST, json={"email": NEW}).status_code == 429
+    wrong = f"{(int(code) + 1) % 1000000:06d}"
+    assert verify(client, wrong, NEW).status_code == 401
+    assert db.accounts.find_one({"email": NEW}) is None
+    login = verify(client, code, NEW)
+    assert login.status_code == 200
+    account = db.accounts.find_one({"email": NEW})
+    assert account["studentId"] == "99000002" and account["role"] == "student"
+    assert isinstance(account["createdAt"], datetime)
+    assert verify(client, code, NEW).status_code == 401
+    client.headers["Authorization"] = "Bearer " + login.json()["accessToken"]
+    assert client.get(ME).json() == {"id": "99000002", "role": "student"}
+    assert client.get("/admin").status_code == 403
+    db.auth_codes.delete_one({"_id": NEW})  # Simulate elapsed cooldown.
+    assert verify(client, request(lab, NEW), NEW).status_code == 200
+    assert list(db.accounts.find({"email": NEW})) == [account]
+
+
+def test_first_login_expired(lab):
+    client, db, _ = lab
+    code = request(lab, NEW)
+    db.auth_codes.update_one({"_id": NEW}, {"$set": {"expires": datetime.now(UTC)-timedelta(seconds=1)}})
+    assert verify(client, code, NEW).status_code == 401
+    assert db.accounts.find_one({"email": NEW}) is None
+
+
+def test_first_login_parallel(lab):
+    client, db, _ = lab
+    code = request(lab, NEW)
+    with ThreadPoolExecutor(2) as pool:
+        statuses = pool.map(lambda _: verify(client, code, NEW).status_code, range(2))
+        assert sorted(statuses) == [200, 401]
+    assert db.accounts.count_documents({"studentId": "99000002"}) == 1
+
+
+@pytest.mark.parametrize("address", ["other@hcmus.edu.vn", "99000002@hcmus.edu.vn",
+                                     "abc@student.hcmus.edu.vn", "99000002+alt@student.hcmus.edu.vn"])
+def test_no_unapproved_signup(lab, address):
+    client, db, inbox = lab
+    assert client.post(REQUEST, json={"email": address}).status_code == 202
+    assert inbox.mail.empty()
+    assert db.auth_codes.find_one({"_id": address}) is None
+    assert db.accounts.find_one({"email": address}) is None
+
+
+def test_disabled_cannot_register_again(lab):
+    client, db, inbox = lab
+    db.accounts.update_one({"email": EMAIL}, {"$set": {"disabled": True}})
+    assert client.post(REQUEST, json={"email": EMAIL}).status_code == 202
+    assert inbox.mail.empty() and db.auth_codes.count_documents({}) == 0
+
+
+@pytest.mark.parametrize("conflict", [
+    {"email": NEW, "role": "admin"},
+    {"email": NEW, "role": "student", "disabled": True},
+    {"email": "old@student.hcmus.edu.vn", "studentId": "99000002", "role": "student"},
+    {"_id": "99000002", "role": "student"},
+])
+def test_first_login_conflicts_fail_closed(lab, conflict):
+    client, db, _ = lab
+    code = request(lab, NEW)
+    db.accounts.insert_one(conflict.copy())
+    before = list(db.accounts.find())
+    assert verify(client, code, NEW).status_code == 401
+    assert list(db.accounts.find()) == before
+
+
+def test_first_login_brevo_rejected(lab, mail_api):
+    client, db, _ = lab
+    mail_api[1].status = 503
+    assert client.post(REQUEST, json={"email": NEW}).status_code == 503
+    assert db.auth_codes.find_one({"_id": NEW}) is None
+    assert db.accounts.find_one({"email": NEW}) is None
+
+
 if __name__ == "__main__":
     # Opt-in loopback demo. No real recipients, Atlas credentials or fixed codes.
     import os
