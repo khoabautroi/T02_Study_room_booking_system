@@ -37,23 +37,34 @@ def valid_roster(owner, students):
         raise HTTPException(422, "Enter four or more distinct MSSVs including the booking creator")
 
 
-def busy_hours(db, room, day, now):
-    if not db.rooms.find_one({"_id": room}, {"_id": 1}):
+def require_open_room(db, room_id, session):
+    room = db.rooms.find_one({"_id": room_id}, session=session)
+    if not room:
         raise HTTPException(404, "Unknown room")
+    if room.get("locked") or room.get("status") == "Locked":
+        raise HTTPException(409, "Room locked")
+
+
+def occupied_hours(db, room_ids, day, now):
     start = datetime.combine(day, time(7), LOCAL)
-    keys = [{"room": room, "hour": start + timedelta(hours=i)} for i in range(10)]
-    rows = db.slots.find(
+    return db.slots.find(
         {
-            "_id": {"$in": keys},
+            "_id.room": {"$in": room_ids},
+            "_id.hour": {"$gte": start, "$lt": start + timedelta(hours=10)},
             "$or": [
                 {"kind": {"$in": ["booking", "maintenance"]}},
                 {"kind": "hold", "expiresAt": {"$gt": now}},
             ],
         },
-        {"_id": 1, "kind": 1},
+        {"_id": 1, "kind": 1, "expiresAt": 1},
     ).sort("_id.hour", 1)
+
+
+def busy_hours(db, room, day, now):
+    if not db.rooms.find_one({"_id": room}, {"_id": 1}):
+        raise HTTPException(404, "Unknown room")
     busy = []
-    for row in rows:
+    for row in occupied_hours(db, [room], day, now):
         hour = row["_id"]["hour"].astimezone(LOCAL).hour
         busy.append({"startHour": hour, "endHour": hour + 1, "kind": row["kind"]})
     return {"roomId": room, "day": day, "busy": busy}
@@ -86,8 +97,7 @@ def acquire(db, owner, room, day, start, end, clock=server_time):
     def write(session):
         now = clock()
         hours = room_hours(day, start, end, now)
-        if not db.rooms.find_one({"_id": room}, session=session):
-            raise HTTPException(404, "Unknown room")
+        require_open_room(db, room, session)
         expires = now + timedelta(minutes=5)
         keys = [{"room": room, "hour": hour} for hour in hours]
         claim_hours(
@@ -120,6 +130,7 @@ def confirm(db, owner, hold_id, students, clock=server_time):
         if hold["state"] != "active" or now >= hold["expiresAt"]:
             raise HTTPException(409, "Hold expired or already consumed")
         slots = hold["slots"]
+        require_open_room(db, slots[0]["room"], session)
         if slots[0]["hour"] < now:
             raise HTTPException(409, "The booking interval has started")
         result = db.slots.update_many(
@@ -189,8 +200,7 @@ def edit_booking(db, actor, booking_id, changes, clock):
         hours = room_hours(updated["day"], updated["startHour"], updated["endHour"], now)
         keys = [{"room": updated["roomId"], "hour": hour} for hour in hours]
         if keys != old["slots"]:
-            if not db.rooms.find_one({"_id": updated["roomId"]}, session=session):
-                raise HTTPException(404, "Unknown room")
+            require_open_room(db, updated["roomId"], session)
             release_hours(db, old, session)
             claim_hours(db, keys, {"kind": "booking", "sourceId": booking_id}, now, session)
         db.bookings.update_one(
