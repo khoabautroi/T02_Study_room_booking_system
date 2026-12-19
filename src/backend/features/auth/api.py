@@ -1,6 +1,7 @@
 """StudySpace UC-05. Accounts are provisioned server-side."""
 import hashlib
 import hmac
+import json
 import os
 import re
 import secrets
@@ -9,6 +10,7 @@ import ssl
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 from functools import lru_cache
+from http.client import HTTPException as MailProtocolError, HTTPSConnection
 from typing import Literal
 
 import jwt
@@ -74,7 +76,10 @@ def address(raw):
 
 
 def lookup(db, query):
-    account = db.accounts.find_one(query)
+    return active_account(db.accounts.find_one(query))
+
+
+def active_account(account):
     if not account or account.get("disabled"):
         return None
     role = account.get("role")
@@ -94,7 +99,37 @@ def identity(account):
     return User(id=identifier, role=account["role"])
 
 
+def send_brevo(email, code):
+    # Fixed HTTPS destination. Do not follow redirects, log the payload or retry
+    # ambiguous failures via SMTP (the provider may have accepted the message).
+    key = os.environ["BREVO_API_KEY"].strip()
+    sender = os.environ["BREVO_FROM"].strip()
+    if not key or not sender:
+        raise ValueError("Missing Brevo configuration")
+    payload = {
+        "sender": {"name": "StudySpace", "email": sender},
+        "to": [{"email": email}],
+        "subject": "StudySpace sign-in",
+        "textContent": f"Your StudySpace code is {code}. It expires in 5 minutes.",
+    }
+    connection = HTTPSConnection("api.brevo.com", timeout=10)
+    try:
+        connection.request("POST", "/v3/smtp/email", body=json.dumps(payload),
+                           headers={"api-key": key, "Content-Type": "application/json",
+                                    "Accept": "application/json"})
+        with connection.getresponse() as response:
+            if response.status != 201:
+                raise OSError("Email provider rejected request")
+    finally:
+        connection.close()
+
+
 def send(email, code):
+    provider = os.getenv("EMAIL_PROVIDER", "smtp").strip().lower()
+    if provider == "brevo":
+        return send_brevo(email, code)
+    if provider != "smtp":
+        raise ValueError("Unsupported email provider")
     msg = EmailMessage()
     msg["From"] = os.environ["SMTP_FROM"]
     msg["To"] = email
@@ -113,21 +148,54 @@ def digest(email, nonce, code):
     return hmac.new(secret(), f"otp:{nonce}:{email}:{code}".encode(), hashlib.sha256).hexdigest()
 
 
+def first_login_id(email):
+    # Only the canonical student mailbox binds an MSSV without staff approval.
+    match = re.fullmatch(r"([0-9]{8})@student[.]hcmus[.]edu[.]vn", email)
+    return match[1] if match else None
+
+
+def provision_student(db, email):
+    # Called only after atomically consuming a valid, single-use challenge.
+    sid = first_login_id(email)
+    if not sid:
+        return None
+    # Respect existing bindings, including disabled accounts and legacy IDs.
+    if db.accounts.find_one({"$or": [{"email": email}, {"studentId": sid}, {"_id": sid}]}):
+        return None
+    account = {"email": email, "role": "student", "studentId": sid,
+               "createdAt": datetime.now(UTC)}
+    try:
+        # Canonical address per MSSV + unique email index protect parallel inserts.
+        # Never update or sign in an account created during the OTP window.
+        account["_id"] = db.accounts.insert_one(account).inserted_id
+    except DuplicateKeyError:
+        return None
+    return account
+
+
 @router.post("/request-otp", status_code=202)
 def request_otp(body: Request, db=Depends(database)):
     email = address(body.email)
     secret()
     result = {"retryAfter": COOLDOWN}
-    account = lookup(db, {"email": email})
-    if not account:
-        return result  # Avoid disclosing registration through the response.
+    existing = db.accounts.find_one({"email": email})
+    if existing is None:
+        if not first_login_id(email):
+            return result  # Staff and noncanonical addresses need provisioning.
+        owner = None
+    elif active_account(existing):
+        owner = existing["_id"]
+        if owner is None:
+            return result
+    else:
+        return result  # Never re-enrol a disabled or unsupported account.
     now = datetime.now(UTC)
     code = f"{secrets.randbelow(1000000):06d}"
     nonce = secrets.token_hex(16)
     try:
         db.auth_codes.replace_one(
             {"_id": email, "retry": {"$lte": now}},
-            {"_id": email, "owner": account["_id"], "nonce": nonce,
+            {"_id": email, "owner": owner, "nonce": nonce,
              "digest": digest(email, nonce, code), "remaining": ATTEMPTS,
              "expires": now + timedelta(seconds=LIFETIME),
              "retry": now + timedelta(seconds=COOLDOWN)}, upsert=True)
@@ -136,7 +204,7 @@ def request_otp(body: Request, db=Depends(database)):
                             headers={"Retry-After": str(COOLDOWN)}) from None
     try:
         send(email, code)
-    except (KeyError, OSError, ValueError, smtplib.SMTPException):
+    except (KeyError, OSError, ValueError, MailProtocolError, smtplib.SMTPException):
         db.auth_codes.delete_one({"_id": email, "nonce": nonce})
         raise HTTPException(503, "Email delivery failed") from None
     return result
@@ -157,7 +225,12 @@ def verify(body: Verification, response: Response, db=Depends(database)):
     # Only one simultaneous verification can consume this challenge.
     if not db.auth_codes.find_one_and_update(match, {"$set": {"remaining": 0, "digest": ""}}):
         raise invalid
-    account = lookup(db, {"_id": challenge["owner"], "email": email})
+    if "owner" not in challenge:
+        raise invalid
+    if challenge["owner"] is None:
+        account = provision_student(db, email)
+    else:
+        account = lookup(db, {"_id": challenge["owner"], "email": email})
     if not account:
         raise invalid
     now = datetime.now(UTC)

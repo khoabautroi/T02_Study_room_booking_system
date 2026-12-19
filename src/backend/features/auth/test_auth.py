@@ -1,10 +1,12 @@
 """Offline integration checks with real SMTP on loopback and an isolated Mongo double."""
+import json
 import re
 import secrets
 import socket
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from queue import Queue
+from unittest.mock import MagicMock, Mock
 
 import mongomock
 import pytest
@@ -40,6 +42,7 @@ def fixtures():
 
 @pytest.fixture
 def lab(monkeypatch):
+    monkeypatch.setenv("EMAIL_PROVIDER", "smtp")
     db = fixtures()
     app = FastAPI()
     app.include_router(api.router)
@@ -157,13 +160,161 @@ def test_pa3_account(lab):
     assert c.get("/student").json() == "99000001"
 
 
+@pytest.fixture
+def mail_api(monkeypatch):
+    monkeypatch.setenv("EMAIL_PROVIDER", "brevo")
+    monkeypatch.setenv("BREVO_API_KEY", "test-key")
+    monkeypatch.setenv("BREVO_FROM", "sender@example.test")
+    transport = Mock()
+    response = MagicMock()
+    response.__enter__.return_value = response
+    response.status = 201
+    transport.return_value.getresponse.return_value = response
+    monkeypatch.setattr(api, "HTTPSConnection", transport)
+    return transport, response
+
+
+def test_brevo_login(lab, mail_api):
+    client, _, inbox = lab
+    transport, _ = mail_api
+    assert client.post(REQUEST, json={"email": EMAIL}).status_code == 202
+    transport.assert_called_once_with("api.brevo.com", timeout=10)
+    conn = transport.return_value
+    conn.close.assert_called_once()
+    call = conn.request.call_args
+    assert call.args == ("POST", "/v3/smtp/email")
+    assert call.kwargs["headers"]["api-key"] == "test-key"
+    payload = json.loads(call.kwargs["body"])
+    assert payload["to"] == [{"email": EMAIL}]
+    assert payload["sender"]["email"] == "sender@example.test"
+    code = re.search(r"code is (\d{6})\.", payload["textContent"])[1]
+    assert verify(client, code).status_code == 200
+    assert verify(client, code).status_code == 401
+    assert inbox.mail.empty()
+
+
+@pytest.mark.parametrize("failure", [302, 401, 429, 503, "timeout", "no_key", "no_sender"])
+def test_brevo_failure(lab, mail_api, monkeypatch, failure):
+    client, db, inbox = lab
+    transport, response = mail_api
+    if failure == "timeout":
+        transport.return_value.request.side_effect = TimeoutError
+    elif failure == "no_key":
+        monkeypatch.delenv("BREVO_API_KEY")
+    elif failure == "no_sender":
+        monkeypatch.delenv("BREVO_FROM")
+    else:
+        response.status = failure
+    result = client.post(REQUEST, json={"email": EMAIL})
+    assert result.status_code == 503
+    assert result.json() == {"detail": "Email delivery failed"}
+    assert db.auth_codes.count_documents({}) == 0
+    assert inbox.mail.empty()
+
+
+def test_booking_and_auth_share_atlas(monkeypatch):
+    from features.bookings import service
+    monkeypatch.setenv("AUTH_MONGO_URI", "mongodb://localhost")
+    monkeypatch.setenv("AUTH_DB", "studyspace_integration")
+    monkeypatch.setenv("KHOA_BOOKING_MONGO_URI", "invalid-fixtures-only")
+    monkeypatch.setattr(api, "MongoClient", mongomock.MongoClient)
+    api.database.cache_clear()
+    try:
+        assert service.database() is api.database()
+        assert service.database().name == "studyspace_integration"
+    finally:
+        api.database.cache_clear()
+
+
+NEW = "99000002@student.hcmus.edu.vn"
+
+
+def test_first_login_then_return(lab):
+    client, db, _ = lab
+    code = request(lab, NEW)
+    assert db.accounts.count_documents({"email": NEW}) == 0
+    assert client.post(REQUEST, json={"email": NEW}).status_code == 429
+    wrong = f"{(int(code) + 1) % 1000000:06d}"
+    assert verify(client, wrong, NEW).status_code == 401
+    assert db.accounts.find_one({"email": NEW}) is None
+    login = verify(client, code, NEW)
+    assert login.status_code == 200
+    account = db.accounts.find_one({"email": NEW})
+    assert account["studentId"] == "99000002" and account["role"] == "student"
+    assert isinstance(account["createdAt"], datetime)
+    assert verify(client, code, NEW).status_code == 401
+    client.headers["Authorization"] = "Bearer " + login.json()["accessToken"]
+    assert client.get(ME).json() == {"id": "99000002", "role": "student"}
+    assert client.get("/admin").status_code == 403
+    db.auth_codes.delete_one({"_id": NEW})  # Simulate elapsed cooldown.
+    assert verify(client, request(lab, NEW), NEW).status_code == 200
+    assert list(db.accounts.find({"email": NEW})) == [account]
+
+
+def test_first_login_expired(lab):
+    client, db, _ = lab
+    code = request(lab, NEW)
+    db.auth_codes.update_one({"_id": NEW}, {"$set": {"expires": datetime.now(UTC)-timedelta(seconds=1)}})
+    assert verify(client, code, NEW).status_code == 401
+    assert db.accounts.find_one({"email": NEW}) is None
+
+
+def test_first_login_parallel(lab):
+    client, db, _ = lab
+    code = request(lab, NEW)
+    with ThreadPoolExecutor(2) as pool:
+        statuses = pool.map(lambda _: verify(client, code, NEW).status_code, range(2))
+        assert sorted(statuses) == [200, 401]
+    assert db.accounts.count_documents({"studentId": "99000002"}) == 1
+
+
+@pytest.mark.parametrize("address", ["other@hcmus.edu.vn", "99000002@hcmus.edu.vn",
+                                     "abc@student.hcmus.edu.vn", "99000002+alt@student.hcmus.edu.vn"])
+def test_no_unapproved_signup(lab, address):
+    client, db, inbox = lab
+    assert client.post(REQUEST, json={"email": address}).status_code == 202
+    assert inbox.mail.empty()
+    assert db.auth_codes.find_one({"_id": address}) is None
+    assert db.accounts.find_one({"email": address}) is None
+
+
+def test_disabled_cannot_register_again(lab):
+    client, db, inbox = lab
+    db.accounts.update_one({"email": EMAIL}, {"$set": {"disabled": True}})
+    assert client.post(REQUEST, json={"email": EMAIL}).status_code == 202
+    assert inbox.mail.empty() and db.auth_codes.count_documents({}) == 0
+
+
+@pytest.mark.parametrize("conflict", [
+    {"email": NEW, "role": "admin"},
+    {"email": NEW, "role": "student", "disabled": True},
+    {"email": "old@student.hcmus.edu.vn", "studentId": "99000002", "role": "student"},
+    {"_id": "99000002", "role": "student"},
+])
+def test_first_login_conflicts_fail_closed(lab, conflict):
+    client, db, _ = lab
+    code = request(lab, NEW)
+    db.accounts.insert_one(conflict.copy())
+    before = list(db.accounts.find())
+    assert verify(client, code, NEW).status_code == 401
+    assert list(db.accounts.find()) == before
+
+
+def test_first_login_brevo_rejected(lab, mail_api):
+    client, db, _ = lab
+    mail_api[1].status = 503
+    assert client.post(REQUEST, json={"email": NEW}).status_code == 503
+    assert db.auth_codes.find_one({"_id": NEW}) is None
+    assert db.accounts.find_one({"email": NEW}) is None
+
+
 if __name__ == "__main__":
     # Opt-in loopback demo. No real recipients, Atlas credentials or fixed codes.
     import os
     import uvicorn
     from main import app
 
-    os.environ.update(AUTH_SECRET=secrets.token_hex(32), SMTP_HOST="127.0.0.1",
+    os.environ.update(EMAIL_PROVIDER="smtp", AUTH_SECRET=secrets.token_hex(32), SMTP_HOST="127.0.0.1",
                       SMTP_PORT="18026", SMTP_USER="", SMTP_FROM="demo@example.test",
                       AUTH_STAFF_DOMAIN="hcmus.edu.vn")
     store = fixtures()

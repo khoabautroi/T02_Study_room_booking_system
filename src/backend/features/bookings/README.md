@@ -54,13 +54,17 @@ Lệnh reset dưới đây thay thế dữ liệu rooms, slots, holds, bookings,
 python -m pip install -r requirements-test.txt
 $env:KHOA_BOOKING_MONGO_URI = [Net.NetworkCredential]::new('', (Read-Host 'URI MongoDB riêng' -AsSecureString)).Password
 $env:AUTH_MONGO_URI = $env:KHOA_BOOKING_MONGO_URI
-$env:AUTH_DB = 'studyspace_pa5_khoa_bookings'
+# Chỉ dùng ở terminal thử nghiệm riêng. Lệnh reset từ chối database ứng dụng đang chọn.
+Remove-Item Env:AUTH_DB -ErrorAction SilentlyContinue
+$env:EMAIL_PROVIDER = 'smtp'
 $env:AUTH_SECRET = python -c "import secrets; print(secrets.token_hex(32))"
 $env:SMTP_HOST = '127.0.0.1'
 $env:SMTP_PORT = '1025'
 $env:SMTP_FROM = 'studyspace@example.test'
 $day = Read-Host 'Ngày trong tuần hiện tại, YYYY-MM-DD'
 python -m features.bookings.seed --day $day --reset
+if ($LASTEXITCODE -ne 0) { throw 'Dừng do reset thất bại' }
+$env:AUTH_DB = 'studyspace_pa5_khoa_bookings'
 python -m uvicorn main:app --host 127.0.0.1 --port 8012
 ```
 
