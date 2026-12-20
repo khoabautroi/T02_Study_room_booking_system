@@ -112,3 +112,19 @@ def mine(
 ):
     response.headers["Cache-Control"] = "no-store"
     return my_bookings(db, owner, clock())
+
+
+@router.delete("/hold/{hold_id}", status_code=204)
+def release_hold(hold_id: str, owner: StudentId, db: Store):
+    from .service import transact_claim
+
+    def write(session):
+        result = db.holds.update_one(
+            {"_id": hold_id, "owner": owner, "state": "active"},
+            {"$set": {"state": "released"}}, session=session)
+        if not result.matched_count:
+            raise HTTPException(404, "No active hold for this user")
+        db.slots.delete_many({"kind": "hold", "sourceId": hold_id}, session=session)
+
+    transact_claim(db, write)
+    return Response(status_code=204)

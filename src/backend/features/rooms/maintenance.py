@@ -78,7 +78,7 @@ def affected_records(db, keys, now, session):
     return records
 
 
-def require_review(body, records):
+def require_review(body, records, preview=False):
     affected = [
         {
             "kind": kind,
@@ -91,6 +91,8 @@ def require_review(body, records):
     ]
     snapshot = [body.model_dump(mode="json", exclude={"reviewKey"}), affected]
     review_key = sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
+    if preview:
+        return {"affected": affected, "reviewKey": review_key}
     if (records or body.reviewKey is not None) and body.reviewKey != review_key:
         raise HTTPException(
             409,
@@ -107,6 +109,15 @@ def invalidate_hold(db, hold, session):
     db.holds.update_one({"_id": hold["_id"]}, {"$set": {"state": "invalidated"}}, session=session)
 
 
+@router.post("/admin/maintenance/review", dependencies=[Depends(require_admin)])
+def review_maintenance(body: Closure, db: Store, clock: Clock):
+    now = clock()
+    keys = body.hours(now)
+    if not db.rooms.find_one({"_id": body.roomId}):
+        raise HTTPException(404, "Unknown room")
+    return require_review(body, affected_records(db, keys, now, None), preview=True)
+
+
 @router.post("/admin/maintenance", status_code=201, dependencies=[Depends(require_admin)])
 def create_maintenance(body: Closure, db: Store, clock: Clock):
     closure_id = uuid4().hex
@@ -117,6 +128,7 @@ def create_maintenance(body: Closure, db: Store, clock: Clock):
         room = db.rooms.find_one({"_id": body.roomId}, session=session)
         if not room:
             raise HTTPException(404, "Unknown room")
+        db.rooms.update_one({"_id": body.roomId}, {"$inc": {"occupancyVersion": 1}}, session=session)
         records = affected_records(db, keys, now, session)
         require_review(body, records)
         owners = set()

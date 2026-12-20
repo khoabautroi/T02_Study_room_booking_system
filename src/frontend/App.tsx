@@ -1,3 +1,4 @@
+import { LiveAdmin } from "./src/features/admin/LiveAdmin";
 import { useCallback, useEffect, useReducer, useState, useMemo } from "react";
 import { CancellationInbox } from "./src/features/bookings/CancellationInbox";
 import { authPreview } from "./src/features/auth/config";
@@ -84,7 +85,7 @@ function StudySpace() {
             onPress={() => setShowInbox(open => !open)} />}
           {adminSession && showInbox
             ? <CancellationInbox session={adminSession} apiUrl={apiUrl} onExpired={expireAdmin} />
-            : <AdminDashboard session={session} onLogout={expireAdmin} />}
+            : adminSession ? <LiveAdmin session={session} onLogout={expireAdmin} /> : <AdminDashboard session={session} onLogout={expireAdmin} />}
         </>}
         {screen.kind === "continue" && session?.role === "student" && <BookingCheckout student={session}
           selection={screen.selection} onReturn={returnToRoom} onBookings={() => {

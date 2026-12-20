@@ -169,6 +169,11 @@ def test_r201_search_login_confirm_review_and_refresh(http, db):
     preview = http.post(MAINTENANCE, headers=admin, json=CLOSURE)
     assert preview.status_code == 409
     warning = preview.json()["detail"]
+    review = http.post(MAINTENANCE + "/review", headers=admin, json=CLOSURE)
+    assert review.status_code == 200
+    assert review.json()["reviewKey"] == warning["reviewKey"]
+    assert review.json()["affected"] == warning["affected"]
+    assert http.post(MAINTENANCE + "/review", headers=student, json=CLOSURE).status_code == 403
     assert [row["id"] for row in warning["affected"]] == [booking_id]
     assert db.maintenance.count_documents({}) == 0
     assert db.bookings.find_one()["status"] == "confirmed"
@@ -251,3 +256,28 @@ def test_free_room_and_expired_hold_do_not_need_review(http, db, clock):
     result = http.post(MAINTENANCE, headers=admin, json=CLOSURE)
     assert result.status_code == 201 and result.json()["affectedCount"] == 0
     assert db.maintenance_notices.count_documents({}) == 0
+
+
+def test_catalogue_permissions_release_and_occupancy(http, db):
+    path = "/api/v1/admin/rooms"
+    room = {"floor": 2, "number": "209", "capacity": 6, "equipment": ["Bảng trắng"]}
+    student = login(http, db)
+    other = login(http, db, "99000002")
+    staff = login(http, db, "L1")
+    assert http.post(path, json=room).status_code == 401
+    assert http.post(path, json=room, headers=student).status_code == 403
+    new = http.post(path, json=room, headers=staff)
+    assert new.status_code == 201
+    assert http.post(path, json=room, headers=staff).status_code == 409
+    key = new.json()["id"]
+    uri = path + "/" + key
+    slot = {"roomId": key, "day": DAY, "startHour": 10, "endHour": 12}
+    held = http.post("/api/v1/bookings/hold", json=slot, headers=student)
+    release = "/api/v1/bookings/hold/" + held.json()["holdId"]
+    assert http.delete(release, headers=other).status_code == 404
+    assert http.delete(uri, headers=staff).status_code == 409
+    assert http.delete(release, headers=student).status_code == 204
+    assert db.slots.count_documents({"_id.room": key}) == 0
+    assert http.put(uri, json={**room, "status": "Locked"}, headers=staff).status_code == 200
+    assert http.post("/api/v1/bookings/hold", json=slot, headers=student).status_code == 409
+    assert http.delete(uri, headers=staff).status_code == 204

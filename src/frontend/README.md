@@ -1,6 +1,6 @@
 # StudySpace · Frontend
 
-Ứng dụng React Native, Expo và TypeScript. Expo mở `expo/AppEntry.js`, đăng ký `App.tsx` rồi hiển thị tab Khám phá cho khách. Bản duyệt gồm tìm phòng, lịch theo ngày, OTP theo vai trò, giữ chỗ, đặt phòng nhóm và My Bookings. Dữ liệu phòng ở frontend là fixture cục bộ.
+Ứng dụng React Native, Expo và TypeScript. Expo mở `expo/AppEntry.js`, đăng ký `App.tsx` rồi hiển thị tab Khám phá cho khách. Bản duyệt gồm tìm phòng, lịch theo ngày, OTP theo vai trò, giữ chỗ, đặt phòng nhóm và My Bookings. Mặc định ứng dụng gọi API thật.
 
 ## Chạy với API thật
 
@@ -8,7 +8,7 @@ Chạy backend từ cùng phiên bản mã nguồn. Xem [hướng dẫn kết n�
 Trong src/frontend, chạy `npm ci`, bỏ cả hai biến `EXPO_PUBLIC_AUTH_FIXTURE` và `EXPO_PUBLIC_MY_BOOKINGS_FIXTURE` khỏi môi trường và các file .env. Đặt `EXPO_PUBLIC_API_URL` bằng địa chỉ backend mà thiết bị truy cập được, không kèm /api/v1. Chạy `npx expo start --clear`. Không đưa khóa backend vào ứng dụng.
 
 - Hồ sơ cho phép thử lại kết nối. Mở Lịch đặt khi chưa đăng nhập, xác minh OTP và kiểm tra lịch cá nhân. Xem, sửa và hủy lịch dùng API với JWT. Chỉ thử sửa, hủy trên dữ liệu kiểm thử.
-- Thủ thư xem thông báo hủy sát giờ từ máy chủ. Danh mục phòng, tìm kiếm, tạo booking, bảo trì và các màn hình mô phỏng khác vẫn dùng dữ liệu mẫu. Không dùng lịch tạo trong bản mẫu để đánh giá việc lưu vào Atlas.
+- Thủ thư xem thông báo hủy sát giờ từ máy chủ. Tìm phòng, giữ chỗ, xác nhận, quản lý phòng và bảo trì dùng chung backend. Dùng tài khoản thủ thư để mở phòng và chọn ngày quản lý lịch. Xem danh sách bị ảnh hưởng trước khi xác nhận bảo trì. Sinh viên mở lại Thông báo để tải thông báo bảo trì. Dùng cơ sở dữ liệu thử nghiệm có hỗ trợ transaction và đã có phòng. Trên điện thoại đặt EXPO_PUBLIC_API_URL=http://<IP-LAN-máy-chạy-backend>:8000 trong src/frontend/.env, dùng cùng mạng riêng. Android Emulator mặc định dùng 10.0.2.2.
 
 ## Chạy bản mẫu
 

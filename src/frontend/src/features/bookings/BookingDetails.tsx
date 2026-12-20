@@ -1,3 +1,4 @@
+import { authPreview } from "../auth/config";
 import { useState } from "react";
 import { Modal, ScrollView, StyleSheet, Text, View } from "react-native";
 import {
@@ -19,7 +20,7 @@ export function BookingDetails({ booking, student, staff = false, now, editing, 
   const [end, setEnd] = useState(clockTime(booking.end));
   const [members, setMembers] = useState(booking.members.join("\n"));
   const [inputError, setInputError] = useState("");
-  const editable = staff ? !booking.cancelled && booking.end > now : canChange(booking, student, now);
+  const editable = staff ? !booking.cancelled && (authPreview ? booking.end : booking.start) > now : canChange(booking, student, now);
   const cancellable = editable && booking.start > now;
   const ongoing = booking.start <= now;
   const late = !staff && isLate(booking.start, now);
@@ -71,7 +72,7 @@ export function BookingDetails({ booking, student, staff = false, now, editing, 
           <View accessibilityViewIsModal style={styles.card} onAccessibilityEscape={dismiss}>
             <Text accessibilityRole="header" style={s.formTitle}>Hủy lịch phòng {booking.room}?</Text>
             <Text style={s.body}>{range}</Text>
-            {late && <Text style={s.warning}>Còn dưới 24 giờ. Khi xác nhận, app sẽ nhả chỗ và ghi thông báo mẫu cho thủ thư.</Text>}
+            {late && <Text style={s.warning}>Còn dưới 24 giờ. Khi xác nhận, app sẽ nhả chỗ và ghi thông báo cho thủ thư.</Text>}
             {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
             <View style={s.pair}>
               <Action compact icon="confirmBooking" label="Giữ lịch đặt" secondary disabled={busy} onPress={dismiss} />

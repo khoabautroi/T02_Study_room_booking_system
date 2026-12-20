@@ -3,6 +3,9 @@ import { Icon } from "../../shared/Icon";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, AppState, Modal, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import type { Session } from "../auth/authService";
+import { origin, authPreview } from "../auth/config";
+import { ApiError, checkoutApi } from "../../shared/live";
+import { atHour } from "./bookingService";
 import { checkout } from "../../shared/preview";
 import { dateText, rangeText, type Selection } from "../rooms/roomService";
 import { Action, Field } from "./bookingControls";
@@ -26,25 +29,44 @@ export function BookingCheckout({ student, selection, onReturn, onBookings }: Pr
   const remaining = hold ? Math.max(0, Math.ceil((hold.expiresAt - now) / 1000)) : 0;
   const countdown = [Math.floor(remaining / 60), remaining % 60].map(value => String(value).padStart(2, "0")).join(":");
 
+  const [busy, setBusy] = useState(false);
+  const sending = useRef(false);
   useEffect(() => {
-    let acquired: Hold;
-    try {
-      acquired = checkout.acquire(student, selection);
-      setNow(Date.now());
-      setHold(acquired);
-    } catch (err) {
-      onReturn(err instanceof Error ? err.message : "Không thể giữ khung giờ đã chọn.");
-      return;
-    }
-    return () => checkout.release(acquired.id, student.id);
+    let active = true;
+    let acquired: Hold | undefined;
+    // Defer the write so React development effect replays do not acquire twice.
+    const start = setTimeout(async () => {
+      try {
+        acquired = authPreview ? checkout.acquire(student, selection)
+          : await checkoutApi(origin, student).acquire(selection);
+        if (!active) {
+          if (!authPreview) await checkoutApi(origin, student).release(acquired.id);
+          return;
+        }
+        setNow(Date.now());
+        setHold(acquired);
+      } catch (err) {
+        if (active) onReturn((err as Error).message);
+      }
+    }, 0);
+    return () => {
+      active = false;
+      clearTimeout(start);
+      if (acquired && authPreview) checkout.release(acquired.id, student.id);
+    };
   }, [student, selection, onReturn]);
 
-  const leave = useCallback((notice: string) => {
-    if (finished.current) return;
+  const leave = useCallback(async (notice: string) => {
+    if (finished.current || sending.current) return;
     finished.current = true;
-    if (hold) checkout.release(hold.id, student.id);
+    setBusy(true);
+    if (hold && authPreview) checkout.release(hold.id, student.id);
+    else if (hold && hold.expiresAt > Date.now()) {
+      try { await checkoutApi(origin, student).release(hold.id); }
+      catch { notice = "Chưa xác nhận nhả chỗ. Kiểm tra lại lịch phòng."; }
+    }
     onReturn(notice);
-  }, [hold, student.id, onReturn]);
+  }, [hold, student, onReturn]);
   useEffect(() => {
     if (!hold || receipt) return;
     const tick = () => {
@@ -59,15 +81,27 @@ export function BookingCheckout({ student, selection, onReturn, onBookings }: Pr
   }, [hold, receipt, leave]);
 
 
-  function confirm() {
-    if (!hold || finished.current || !group.valid) return;
+  async function confirm() {
+    if (!hold || finished.current || sending.current || !group.valid) return;
+    sending.current = true;
+    setBusy(true);
     try {
-      const booking = checkout.confirm(hold.id, student, group.members);
+      const booking = authPreview ? checkout.confirm(hold.id, student, group.members) : {
+        id: (await checkoutApi(origin, student).confirm(hold.id, group.members)).bookingId,
+        room: selection.room, floor: selection.floor ?? 0, owner: student.id, members: group.members,
+        start: atHour(selection.day, selection.start), end: atHour(selection.day, selection.end), cancelled: false,
+      };
       finished.current = true;
       setReceipt(booking);
     } catch (err) {
-      if (err instanceof HoldUnavailable) leave(err.message);
-      else setError(err instanceof Error ? err.message : "Không thể xác nhận lịch đặt mẫu.");
+      sending.current = false;
+      if (err instanceof HoldUnavailable || (err instanceof ApiError && [404,409].includes(err.status))) {
+        finished.current = true;
+        onReturn(err.message);
+      } else setError((err as Error).message);
+    } finally {
+      sending.current = false;
+      setBusy(false);
     }
   }
   function editRow(key: number, patch: Partial<Pick<Row, "value" | "touched">>) {
@@ -75,7 +109,7 @@ export function BookingCheckout({ student, selection, onReturn, onBookings }: Pr
     setError("");
   }
   if (receipt) return <BackScreen onBack={onBookings}><ScrollView contentContainerStyle={c.layout}>
-    <View style={c.summary}><Text style={c.overline}>BIÊN NHẬN MẪU</Text>
+    <View style={c.summary}><Text style={c.overline}>BIÊN NHẬN</Text>
       <Text accessibilityRole="header" style={c.heading}>Đã xác nhận đặt phòng</Text>
       <Text selectable style={c.light}>Mã đặt phòng · {receipt.id}</Text></View>
     <View style={s.panel}><Text style={s.formTitle}>Phòng {receipt.room} · Tầng {receipt.floor}</Text>
@@ -86,7 +120,7 @@ export function BookingCheckout({ student, selection, onReturn, onBookings }: Pr
     <Action icon="bookings" label="Xem lịch đặt của tôi" onPress={onBookings} />
   </ScrollView></BackScreen>;
   if (!hold) return <View style={s.state}><ActivityIndicator color={blue} /><Text style={s.body}>Đang kiểm tra khung giờ…</Text></View>;
-  return <BackScreen onBack={() => setLeaving(true)} disabled={leaving}>
+  return <BackScreen onBack={() => setLeaving(true)} disabled={leaving || busy}>
     <KeyboardAvoidingView style={c.page} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={c.layout}>
         <Text accessibilityRole="header" style={s.formTitle}>Đặt phòng nhóm</Text>
@@ -94,7 +128,7 @@ export function BookingCheckout({ student, selection, onReturn, onBookings }: Pr
           <View style={c.roomAndTimer}>
             <Text style={[c.heading, c.grow]}>Phòng {selection.room}</Text>
             <View style={c.timer}>
-              <Text style={c.overline}>GIỮ CHỖ MẪU</Text>
+              <Text style={c.overline}>GIỮ CHỖ</Text>
               <Text style={c.clock} accessibilityLabel={`Còn ${remaining} giây giữ chỗ`}>{countdown}</Text>
             </View>
           </View>
@@ -128,8 +162,8 @@ export function BookingCheckout({ student, selection, onReturn, onBookings }: Pr
         {group.groupError && <Text accessibilityRole="alert" style={s.error}>{group.groupError}</Text>}
         {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
         <View style={s.pair}>
-          <Action compact icon="release" secondary danger label="Hủy và nhả chỗ" onPress={() => leave("Đã nhả khung giờ vừa giữ.")} />
-          <Action compact icon="confirmBooking" label="Xác nhận đặt phòng" caption="Xác nhận" disabled={!group.valid || !remaining} onPress={confirm} />
+          <Action compact disabled={busy} icon="release" secondary danger label="Hủy và nhả chỗ" onPress={() => leave("Đã nhả khung giờ vừa giữ.")} />
+          <Action compact icon="confirmBooking" label="Xác nhận đặt phòng" caption="Xác nhận" disabled={busy || !group.valid || !remaining} onPress={confirm} />
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -140,7 +174,7 @@ export function BookingCheckout({ student, selection, onReturn, onBookings }: Pr
           <Text style={s.body}>Nếu quay lại, bạn sẽ nhả chỗ phòng {selection.room} và mất danh sách vừa nhập.</Text>
           <View style={s.pair}>
             <Action compact icon="edit" secondary label="Tiếp tục nhập" onPress={() => setLeaving(false)} />
-            <Action compact icon="release" danger label="Nhả chỗ" onPress={() => leave("Đã nhả khung giờ vừa giữ.")} />
+            <Action compact disabled={busy} icon="release" danger label="Nhả chỗ" onPress={() => leave("Đã nhả khung giờ vừa giữ.")} />
           </View>
         </View>
       </View>

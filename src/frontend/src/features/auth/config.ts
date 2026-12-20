@@ -14,7 +14,7 @@ const scenario = bookingsMode === "data" || bookingsMode === "empty" || bookings
 export const authPreview = __DEV__ && (
   authMode === "data" || authMode === "send-error" || (!authMode && !!scenario)
 );
-export const listMode = __DEV__ ? scenario ?? (authPreview ? "data" : undefined) : undefined;
-const origin = process.env.EXPO_PUBLIC_API_URL ??
+export const listMode = authPreview ? scenario ?? "data" : undefined;
+export const origin = process.env.EXPO_PUBLIC_API_URL ??
   (Platform.OS === "android" ? "http://10.0.2.2:8000" : "http://127.0.0.1:8000");
 export const auth = new AuthService(authPreview ? new FixtureAuthRepository(authMode === "send-error") : new ApiOtpRepository(origin));
