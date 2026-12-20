@@ -1,5 +1,7 @@
 """StudySpace API entry point."""
 
+from pathlib import Path
+
 import uvicorn
 from fastapi import FastAPI
 from features.auth.api import router as auth_router
@@ -21,4 +23,10 @@ async def health_check() -> dict[str, str]:
 
 
 if __name__ == "__main__":
-    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
+    uvicorn.run(
+        "main:app",
+        host="0.0.0.0",
+        port=8000,
+        reload=True,
+        env_file=Path(__file__).with_name(".env"),
+    )
