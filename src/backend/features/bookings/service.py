@@ -43,6 +43,8 @@ def require_open_room(db, room_id, session):
         raise HTTPException(404, "Unknown room")
     if room.get("locked") or room.get("status") == "Locked":
         raise HTTPException(409, "Room locked")
+    # Conflict with concurrent catalogue deletion or locking in the same transaction.
+    db.rooms.update_one({"_id": room_id}, {"$inc": {"occupancyVersion": 1}}, session=session)
 
 
 def occupied_hours(db, room_ids, day, now):

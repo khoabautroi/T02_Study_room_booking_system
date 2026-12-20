@@ -1,0 +1,17 @@
+# Kiểm kê UI StudySpace
+
+Base kiểm kê ở Phase 0 là working tree của nhánh `updateUIdemo`. Expo nạp `expo/AppEntry.js` rồi đăng ký `App.tsx`. UI dùng typography hệ thống, màu navy `#17203F`, xanh `#3065D8`, StyleSheet và icon chữ. Bốn tab do app quản lý. Auth và booking có service và repository fixture. Backend chỉ có health check. Script Expo gồm start/dev/android/ios. Phase 1 bổ sung test:auth; typecheck dùng tsc --noEmit.
+
+Nguồn phạm vi là `StudySpace-Frontend-UI-Spec.md`. Thư mục pa chỉ chứa PDF PA1 và thư mục PA2 trống. Tham chiếu FR/TC dưới đây theo ánh xạ trong Markdown. [Ảnh lối vào trước Phase 1](phase-1/before.png) và [bố cục My Bookings đã tạm chốt](my-bookings/after.png).
+
+| Màn / vai trò | Base ở Phase 0 — file, route, hành vi | Trạng thái frontend hiện tại | Phần thiếu / điểm nghi thừa |
+|---|---|---|---|
+| Authentication · khách, SV, thủ thư | PreviewLogin trong tab Lịch đặt. OTP cố định, chỉ có sinh viên mẫu. | AuthScreen dùng chung. Email, xác minh, gửi lại, lỗi/thử lại, logout, quay lại lựa chọn và đích riêng cho thủ thư. | Phụ thuộc API gửi/verify OTP, phiên, role, logout và dịch vụ email. Miền nhân viên @hcmus.edu.vn là giả định cho fixture. |
+| Home & Search · khách, SV | Khám phá, chọn ngày và lọc danh sách tĩnh. | features/rooms/RoomSearch: tìm trong tuần, lọc thiết bị/sức chứa, xét toàn khoảng, gợi ý ngắn hơn, rỗng/lỗi/thử lại. | Dữ liệu trên thiết bị. |
+| Room Details · khách, SV | RoomCard mở hộp chọn giờ. | RoomDetails hiển thị lịch ngày, bảo trì và khoảng đã chọn. Tiếp tục kiểm tra lại lịch sau OTP. Hủy hoặc hết hạn quay về đúng phòng và đọc lại lịch. | Lịch phòng dùng fixture trên thiết bị. |
+| Booking Form & Confirmation · SV | App.tsx / BookingModal. Chọn giờ, bật thông báo giữ chỗ dù chưa ghi dữ liệu. | BookingCheckout và CheckoutService giữ cả khoảng giờ trong 5 phút, kiểm tra MSSV, nhả chỗ, tạo một biên nhận và mở My Bookings. | Cần API giữ chỗ nguyên tử, hạn giữ theo đồng hồ server và lưu booking để chia sẻ trạng thái giữa các thiết bị. |
+| My Bookings · SV | features/bookings/MyBookings. Hai nhóm lịch, chi tiết MSSV, sửa/hủy, quyền của chủ booking, trạng thái tải/lỗi/rỗng bằng fixture. | Phase 4 dùng cùng dữ liệu phòng khi đặt, sửa và tìm. Hộp xác nhận hủy hỗ trợ giữ lịch hoặc thử lại khi lỗi. Hủy thành công nhả toàn bộ khung giờ. Thủ thư xem được thông báo mẫu khi sinh viên hủy dưới 24 giờ. | Cần API lưu lịch, kiểm tra quyền và xung đột khi ghi, nhả chỗ và giao thông báo giữa các thiết bị. |
+| Admin Dashboard & Maintenance · thủ thư | features/admin trống. | AdminDashboard quản lý phòng theo tầng, tìm/lọc, đếm phòng, khóa/mở và lập/sửa lịch bảo trì. Bước kiểm tra liệt kê các booking và lượt giữ chỗ. Sau xác nhận, chủ booking bị hủy thấy thông báo trong cùng phiên mẫu. | Cần API quản trị, cập nhật đồng thời giữa thiết bị và dịch vụ gửi thông báo. |
+| Admin Booking Management · thủ thư | Chưa có file/route tính năng. | AdminBookings mở từ bảng điều hành. Tìm mã lịch/MSSV/phòng, lọc ngày và trạng thái, xem chi tiết, sửa và hủy trên cùng nguồn dữ liệu với lịch sinh viên. Tab Thông báo hiển thị sự kiện xác nhận, hủy, nhắc lịch và bảo trì. | Cần API quản trị có phân quyền, dữ liệu bền vững, hàng đợi gửi và trạng thái giao email/push. Nhắc lịch trong bản mẫu phụ thuộc app đang chạy. |
+
+Phase 7 đã xác minh tab Thông báo có dữ liệu sự kiện F06 và các số đếm vận hành thuộc F05. Ba số tĩnh và ba hàng cài đặt chưa có thao tác trong Hồ sơ đang chờ nhóm duyệt. F08 Analytics và F09 QR đã hoãn. [Kết quả hồi quy và ảnh hai kích thước](phase-7/README.md)

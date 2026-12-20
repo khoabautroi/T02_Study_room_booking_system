@@ -2,6 +2,13 @@
   "name": "studyspace-skeleton",
   "version": "0.1.0",
   "scripts": {
+    "test": "node --experimental-transform-types --test \"src/features/**/*.test.mjs\"",
+    "test:checkout": "node --experimental-transform-types --test src/features/bookings/checkout.test.mjs",
+    "test:rooms": "node --experimental-transform-types --test src/features/rooms/roomService.test.mjs",
+    "test:bookings": "node --experimental-transform-types --test src/features/bookings/myBookings.test.mjs",
+    "test:auth": "node --experimental-transform-types --test src/features/auth/auth.test.mjs",
+    "test:admin": "node --experimental-transform-types --test src/features/admin/admin.test.mjs",
+    "test:admin-bookings": "node --experimental-transform-types --test src/features/admin/adminBookings.test.mjs",
     "start": "expo start",
     "dev": "expo start",
     "android": "expo start --android",
@@ -9,8 +16,11 @@
   },
   "dependencies": {
     "expo": "~57.0.0",
+    "lucide-react-native": "1.93.0",
     "react": "19.2.3",
-    "react-native": "0.86.3"
+    "react-native": "0.86.3",
+    "react-native-safe-area-context": "~5.7.0",
+    "react-native-svg": "15.15.4"
   },
   "devDependencies": {
     "@babel/core": "^7.20.0",
