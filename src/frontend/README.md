@@ -2,7 +2,15 @@
 
 Ứng dụng React Native, Expo và TypeScript. Expo mở `expo/AppEntry.js`, đăng ký `App.tsx` rồi hiển thị tab Khám phá cho khách. Bản duyệt gồm tìm phòng, lịch theo ngày, OTP theo vai trò, giữ chỗ, đặt phòng nhóm và My Bookings. Dữ liệu phòng ở frontend là fixture cục bộ.
 
-## Chạy ứng dụng
+## Chạy với API thật
+
+Chạy backend từ cùng phiên bản mã nguồn. Xem [hướng dẫn kết nối](../../README.md).
+Trong src/frontend, chạy `npm ci`, bỏ cả hai biến `EXPO_PUBLIC_AUTH_FIXTURE` và `EXPO_PUBLIC_MY_BOOKINGS_FIXTURE` khỏi môi trường và các file .env. Đặt `EXPO_PUBLIC_API_URL` bằng địa chỉ backend mà thiết bị truy cập được, không kèm /api/v1. Chạy `npx expo start --clear`. Không đưa khóa backend vào ứng dụng.
+
+- Hồ sơ cho phép thử lại kết nối. Mở Lịch đặt khi chưa đăng nhập, xác minh OTP và kiểm tra lịch cá nhân. Xem, sửa và hủy lịch dùng API với JWT. Chỉ thử sửa, hủy trên dữ liệu kiểm thử.
+- Thủ thư xem thông báo hủy sát giờ từ máy chủ. Danh mục phòng, tìm kiếm, tạo booking, bảo trì và các màn hình mô phỏng khác vẫn dùng dữ liệu mẫu. Không dùng lịch tạo trong bản mẫu để đánh giá việc lưu vào Atlas.
+
+## Chạy bản mẫu
 
 ```powershell
 npm install
@@ -74,7 +82,7 @@ Các số đếm phản ánh danh mục toàn thư viện. **Hoạt động** đ
 - Để thử phục hồi lựa chọn, chọn ngày và giờ ở Khám phá, tìm phòng, mở kết quả rồi bấm Tiếp tục đặt phòng. Hủy đăng nhập sẽ mở lại lựa chọn đó. Xác minh thành công sẽ mở form nhóm đúng phòng, ngày và giờ nếu khoảng đó còn trống. Khi đăng nhập độc lập từ Hồ sơ, xác minh thành công mở Khám phá và hủy mở lại Hồ sơ.
 - Thủ thư mẫu dùng `thuthu@hcmus.edu.vn`. Sau OTP sẽ vào Bảng điều hành thư viện. Sinh viên đăng xuất qua Hồ sơ, thủ thư đăng xuất ngay tại bảng điều hành.
 - Đổi `EXPO_PUBLIC_AUTH_FIXTURE` thành `send-error` và khởi động lại Expo để lần gửi đầu tiên báo lỗi. Bấm Lấy mã OTP lần nữa để thử lại. Mã mới có hiệu lực 5 phút trong fixture, gửi lại được sau 60 giây và mỗi mã dùng một lần.
-- Cấu hình cũ `EXPO_PUBLIC_MY_BOOKINGS_FIXTURE=data|empty|error` vẫn bật được bản duyệt. Bỏ cả hai biến để kiểm tra khi dịch vụ chưa kết nối. Fixture chỉ dùng ở chế độ phát triển. Phiên mẫu và booking mẫu nằm trong bộ nhớ, tải lại app sẽ đặt lại dữ liệu. OTP email thật, phiên server, thu hồi phiên và kiểm tra quyền trên server cần API xác thực.
+- Cấu hình cũ `EXPO_PUBLIC_MY_BOOKINGS_FIXTURE=data|empty|error` vẫn bật được bản duyệt. Bỏ cả hai biến để kiểm tra API thật. Fixture chỉ dùng ở chế độ phát triển. Phiên mẫu và booking mẫu nằm trong bộ nhớ, tải lại app sẽ đặt lại dữ liệu. OTP email thật, phiên server, thu hồi phiên và kiểm tra quyền trên server cần API xác thực.
 
 ## Kiểm thử
 

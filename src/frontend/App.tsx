@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useReducer } from "react";
+import { useCallback, useEffect, useReducer, useState, useMemo } from "react";
+import { CancellationInbox } from "./src/features/bookings/CancellationInbox";
+import { authPreview } from "./src/features/auth/config";
 import { RoomSearch } from "./src/features/rooms/RoomSearch";
 import { RoomDetails } from "./src/features/rooms/RoomDetails";
 import { useRoomSearch } from "./src/features/rooms/useRoomSearch";
@@ -16,7 +18,7 @@ import { BackScreen } from "./src/shared/BackScreen";
 import { Icon, type IconName } from "./src/shared/Icon";
 import { SafeAreaProvider, SafeAreaView as InsetView } from "react-native-safe-area-context";
 import {
-  AppState,
+  AppState, Platform,
   Pressable,
   ScrollView,
   StatusBar,
@@ -24,6 +26,10 @@ import {
   Text,
   View,
 } from "react-native";
+
+declare const process: { env: { EXPO_PUBLIC_API_URL?: string } };
+const apiUrl = (process.env.EXPO_PUBLIC_API_URL ??
+  (Platform.OS === "android" ? "http://10.0.2.2:8000" : "http://127.0.0.1:8000")).replace(/\/+$/, "");
 
 export default function App() {
   return <SafeAreaProvider><StudySpace /></SafeAreaProvider>;
@@ -47,6 +53,18 @@ function StudySpace() {
     dispatch({ type: "back" });
   }
 
+  const renewBookings = useCallback(() => {
+    dispatch({ type: "logout" });
+    dispatch({ type: "tab", tab: "Lịch đặt" });
+  }, []);
+  const [showInbox, setShowInbox] = useState(false);
+  const expireAdmin = useCallback(() => {
+    setShowInbox(false);
+    dispatch({ type: "logout" });
+  }, []);
+  const adminSession = useMemo(() => session?.role === "librarian" && session.accessToken
+    ? { accessToken: session.accessToken, user: { id: session.id, role: "admin" as const } }
+    : null, [session]);
   function logout() {
     dispatch({ type: "logout" });
     searchModel.reset();
@@ -61,7 +79,13 @@ function StudySpace() {
             : screen.next.kind === "bookings" ? "Xác minh email để xem lịch đặt của bạn." : "Dùng email trường để tiếp tục."}
           onCancel={() => dispatch({ type: "back" })}
           onVerified={user => dispatch({ type: "verified", session: user })} />}
-        {screen.kind === "admin" && session?.role === "librarian" && <AdminDashboard session={session} onLogout={logout} />}
+        {screen.kind === "admin" && session?.role === "librarian" && <>
+          {adminSession && <Action icon="notifications" label={showInbox ? "Về bảng điều hành" : "Thông báo hủy sát giờ"}
+            onPress={() => setShowInbox(open => !open)} />}
+          {adminSession && showInbox
+            ? <CancellationInbox session={adminSession} apiUrl={apiUrl} onExpired={expireAdmin} />
+            : <AdminDashboard session={session} onLogout={expireAdmin} />}
+        </>}
         {screen.kind === "continue" && session?.role === "student" && <BookingCheckout student={session}
           selection={screen.selection} onReturn={returnToRoom} onBookings={() => {
             dispatch({ type: "tab", tab: "Lịch đặt" });
@@ -72,7 +96,7 @@ function StudySpace() {
           onOpen={selection => dispatch({ type: "room", selection })} />}
         {screen.kind === "room" && <RoomDetails selection={screen.selection} notice={screen.notice}
           onBack={back} onContinue={() => dispatch({ type: "continue" })} />}
-        {inBookings && session?.role === "student" && <MyBookings student={session}
+        {inBookings && session?.role === "student" && <MyBookings apiUrl={apiUrl} student={session} onExpired={renewBookings}
           onChanged={() => { void searchModel.refresh(); }} onExit={() => dispatch({ type: "back" })} />}
         {activeTab === "Thông báo" && session && <BackScreen onBack={back}>
           <NotificationsScreen session={session} />
@@ -87,10 +111,34 @@ function StudySpace() {
   );
 }
 
+function ApiStatus() {
+  const [attempt, setAttempt] = useState(0);
+  const [status, setStatus] = useState("Đang kết nối…");
+  useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    setStatus("Đang kết nối…");
+    fetch(apiUrl.replace(/\/+$/, "") + "/api/v1/health", { signal: controller.signal })
+      .then(async response => response.ok && (await response.json()).status === "ok")
+      .then(ok => { if (active) setStatus(ok ? "Đã kết nối máy chủ" : "Chưa kết nối được máy chủ"); })
+      .catch(() => { if (active) setStatus("Chưa kết nối được máy chủ"); })
+      .finally(() => clearTimeout(timer));
+    return () => { active = false; clearTimeout(timer); controller.abort(); };
+  }, [attempt]);
+  return <View>
+    <Text accessibilityLiveRegion="polite">{status}</Text>
+    <Pressable accessibilityRole="button" onPress={() => setAttempt(value => value + 1)}>
+      <Text style={{ paddingVertical: 12 }}>Kiểm tra lại</Text>
+    </Pressable>
+  </View>;
+}
+
 function ProfileScreen({ session, onLogin, onLogout, onNavigate }: {
   session: Session | null; onLogin: () => void; onLogout: () => void; onNavigate: (tab: Tab) => void;
 }) {
   if (!session) return <View style={s.form}>
+    {!authPreview && <ApiStatus />}
     <Text style={s.formTitle}>Tài khoản</Text>
     <Action icon="login" label="Đăng nhập" onPress={onLogin} />
   </View>;
@@ -100,6 +148,7 @@ function ProfileScreen({ session, onLogin, onLogout, onNavigate }: {
       <Action compact icon="bookings" label="Lịch đặt" secondary onPress={() => onNavigate("Lịch đặt")} />
       <Action compact icon="notifications" label="Thông báo" secondary onPress={() => onNavigate("Thông báo")} />
     </View>
+    {!authPreview && <ApiStatus />}
     <View style={styles.settingsCard}>
       <SettingRow icon="profile" label="Thông tin cá nhân" />
       <SettingRow icon="settings" label="Cài đặt thông báo" />
