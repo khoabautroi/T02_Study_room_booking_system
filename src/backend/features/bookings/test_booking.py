@@ -223,7 +223,7 @@ class Transactions(unittest.TestCase):
         headers = self.login()
         url = "/api/v1/bookings/mine"
         self.assertEqual(
-            self.http.get(url, headers=self.login(B)).json(), {"current": [], "history": []}
+            self.http.get(url, headers=self.login("99000005")).json(), {"current": [], "history": []}
         )
         self.assertEqual(self.http.get(url, headers=self.login("L1")).status_code, 403)
 
@@ -238,6 +238,36 @@ class Transactions(unittest.TestCase):
         self.now += timedelta(hours=2)
         self.assertEqual(mine()["current"], [])
         self.assertEqual(mine()["history"][0]["ownerId"], A)
+
+    def test_member_calendar_follows_roster_without_granting_write_access(self):
+        booking = self.reserve()
+        mine = "/api/v1/bookings/mine"
+        owner, member, new_member = self.login(A), self.login(B), self.login("99000005")
+        self.now = datetime(2026, 12, 12, 9, tzinfo=LOCAL)
+
+        def schedule(headers):
+            response = self.http.get(mine, headers=headers)
+            self.assertEqual(response.status_code, 200)
+            return response.json()
+
+        original, = schedule(owner)["current"]
+        self.assertTrue(original["editable"] and original["lateCancellation"])
+        shared = dict(original, editable=False, lateCancellation=False)
+        self.assertEqual(schedule(member), {"current": [shared], "history": []})
+        empty = {"current": [], "history": []}
+        self.assertEqual(schedule(new_member), empty)
+        changes = {"participantIds": [A, "99000005", C, D]}
+        self.assertEqual(self.http.patch(booking, headers=member, json=changes).status_code, 403)
+        self.assertEqual(self.http.delete(booking, headers=member).status_code, 403)
+        self.assertEqual(self.http.patch(booking, headers=owner, json=changes).status_code, 200)
+        self.assertEqual(schedule(member), empty)
+        updated = dict(shared, **changes)
+        self.assertEqual(schedule(new_member)["current"], [updated])
+        self.assertEqual(self.http.delete(booking, headers=owner).status_code, 200)
+        self.assertEqual(schedule(new_member), {
+            "current": [], "history": [dict(updated, status="cancelled")],
+        })
+        self.assertEqual(schedule(member), empty)
 
     def test_cancelled_booking_in_history(self):
         url = self.reserve()

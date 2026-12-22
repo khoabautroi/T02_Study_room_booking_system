@@ -106,12 +106,12 @@ def notices(db: Store):
 @router.get("/mine")
 def mine(
     response: Response,
-    owner: StudentId,
+    viewer: StudentId,
     db: Store,
     clock: Clock,
 ):
     response.headers["Cache-Control"] = "no-store"
-    return my_bookings(db, owner, clock())
+    return my_bookings(db, viewer, clock())
 
 
 @router.delete("/hold/{hold_id}", status_code=204)
