@@ -1,9 +1,9 @@
 import type { Session } from "../auth/authService";
 import { clockTime, dayLabel } from "../bookings/bookingService.ts";
-import type { Equipment, Room } from "../rooms/roomService";
+import type { Room } from "../rooms/roomService";
 
 export type CatalogRoom = Room & { id: string };
-export type RoomInput = { number: string; floor: number; capacity: number; equipment: Equipment[] };
+export type RoomInput = Pick<Room, "number" | "floor" | "capacity" | "equipment">;
 export type Period = { id: string; roomId: string; start: number; end: number; reason: string; urgent: boolean; version: number };
 export type PeriodInput = Omit<Period, "id" | "version">;
 export type Occupant = { kind: "booking" | "hold"; id: string; owner: string; start: number; end: number };

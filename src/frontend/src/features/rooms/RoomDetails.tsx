@@ -5,7 +5,7 @@ import { BackScreen } from "../../shared/BackScreen";
 import { Icon } from "../../shared/Icon";
 import { Action } from "../bookings/bookingControls";
 import { blue, s } from "../bookings/bookingStyles";
-import { roomService } from "../../shared/preview";
+import { roomPreviewOnly, roomService } from "../../shared/preview";
 import { activeBlocks, blockLabels, conflict, dateText, rangeText, type Schedule, type Selection } from "./roomService";
 import { r } from "./RoomSearch";
 
@@ -45,9 +45,11 @@ export function RoomDetails({ selection, notice, onBack, onContinue }: { selecti
     setState({ kind: "loading" });
     setRevision(n => n + 1);
   }
-  const reason = state.kind === "ready" ? conflict(state.schedule, selection, now) : null;
+  const reason = state.kind === "ready"
+    ? conflict(state.schedule, selection, now) ?? (roomPreviewOnly ? "Phòng mẫu chỉ dùng để xem lịch." : null)
+    : null;
   function proceed() {
-    if (state.kind === "ready" && !conflict(state.schedule, selection, Date.now())) onContinue();
+    if (!roomPreviewOnly && state.kind === "ready" && !conflict(state.schedule, selection, Date.now())) onContinue();
     else setNow(Date.now());
   }
   return <BackScreen onBack={onBack} backLabel="Về kết quả" primary={

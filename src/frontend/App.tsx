@@ -1,7 +1,7 @@
 import { LiveAdmin } from "./src/features/admin/LiveAdmin";
 import { useCallback, useEffect, useReducer, useState, useMemo } from "react";
 import { CancellationInbox } from "./src/features/bookings/CancellationInbox";
-import { authPreview } from "./src/features/auth/config";
+import { authPreview, origin as apiUrl } from "./src/features/auth/config";
 import { RoomSearch } from "./src/features/rooms/RoomSearch";
 import { RoomDetails } from "./src/features/rooms/RoomDetails";
 import { useRoomSearch } from "./src/features/rooms/useRoomSearch";
@@ -19,7 +19,7 @@ import { BackScreen } from "./src/shared/BackScreen";
 import { Icon, type IconName } from "./src/shared/Icon";
 import { SafeAreaProvider, SafeAreaView as InsetView } from "react-native-safe-area-context";
 import {
-  AppState, Platform,
+  AppState,
   Pressable,
   ScrollView,
   StatusBar,
@@ -27,10 +27,6 @@ import {
   Text,
   View,
 } from "react-native";
-
-declare const process: { env: { EXPO_PUBLIC_API_URL?: string } };
-const apiUrl = (process.env.EXPO_PUBLIC_API_URL ??
-  (Platform.OS === "android" ? "http://10.0.2.2:8000" : "http://127.0.0.1:8000")).replace(/\/+$/, "");
 
 export default function App() {
   return <SafeAreaProvider><StudySpace /></SafeAreaProvider>;
@@ -51,6 +47,7 @@ function StudySpace() {
     return () => { clearInterval(timer); sub.remove(); };
   }, []);
   function back() {
+    if (screen.kind === "room") void searchModel.refresh();
     dispatch({ type: "back" });
   }
 

@@ -4,7 +4,7 @@
   "scripts": {
     "test": "node --experimental-transform-types --test \"src/features/**/*.test.mjs\"",
     "test:checkout": "node --experimental-transform-types --test src/features/bookings/checkout.test.mjs",
-    "test:rooms": "node --experimental-transform-types --test src/features/rooms/roomService.test.mjs",
+    "test:rooms": "node --experimental-transform-types --test \"src/features/rooms/*.test.mjs\"",
     "test:bookings": "node --experimental-transform-types --test src/features/bookings/myBookings.test.mjs",
     "test:auth": "node --experimental-transform-types --test src/features/auth/auth.test.mjs",
     "test:admin": "node --experimental-transform-types --test src/features/admin/admin.test.mjs",

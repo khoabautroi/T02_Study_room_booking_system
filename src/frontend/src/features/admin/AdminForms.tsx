@@ -4,7 +4,7 @@ import type { Session } from "../auth/authService";
 import { Action, Field } from "../bookings/bookingControls";
 import { atHour, clockTime, DAY, libraryDay } from "../bookings/bookingService";
 import { s } from "../bookings/bookingStyles";
-import { equipment, type Equipment } from "../rooms/roomService";
+import { equipment } from "../rooms/roomService";
 import { authPreview, origin } from "../auth/config";
 import { ApiError, client } from "../../shared/live";
 import { admin } from "../../shared/preview";
@@ -16,7 +16,7 @@ export function RoomForm({ room, session, onSaved }: { room?: CatalogRoom; sessi
   const [floor, setFloor] = useState(room?.floor ?? 1);
   const [number, setNumber] = useState(room?.number ?? "");
   const [capacity, setCapacity] = useState(room ? String(room.capacity) : "");
-  const [items, setItems] = useState<Equipment[]>(room?.equipment ?? []);
+  const [items, setItems] = useState(room?.equipment ?? []);
   const [error, setError] = useState("");
   const [busy,setBusy] = useState(false);
   async function save() {

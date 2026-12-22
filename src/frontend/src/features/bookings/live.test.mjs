@@ -7,14 +7,18 @@ const slot = {room: "201", roomId: "R201", day: "2026-12-18", start: 10, end: 12
 const origin = "http://localhost:8000/";
 test("public room lookup and authenticated checkout use the same room id", async t => {
   const calls = [];
-  const results = [[], {}, {holdId:"hold1",expiresAt:"2026-12-18T01:05:00Z"}, {bookingId:"b1"}, null];
+  const schedule = {
+    room: { id: slot.roomId, number: slot.room, floor: 2, capacity: 6, equipment: [], locked: false },
+    blocks: [],
+  };
+  const results = [[schedule], schedule, {holdId:"hold1",expiresAt:"2026-12-18T01:05:00Z"}, {bookingId:"b1"}, null];
   t.mock.method(globalThis,"fetch",async (url,options)=>{
     calls.push({url,...options});
     const result = results.shift();
     return result ? Response.json(result) : new Response(null,{status:204});
   });
-  await roomApi(origin).list(slot.day);
-  await roomApi(origin).read(slot);
+  assert.deepEqual(await roomApi(origin).list(slot.day), [schedule]);
+  assert.deepEqual(await roomApi(origin).read(slot), schedule);
   const api = checkoutApi(origin,session);
   const hold = await api.acquire(slot);
   assert.equal(hold.expiresAt,Date.parse("2026-12-18T08:05:00+07:00"));

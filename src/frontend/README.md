@@ -5,10 +5,18 @@
 ## Chạy với API thật
 
 Chạy backend từ cùng phiên bản mã nguồn. Xem [hướng dẫn kết nối](../../README.md).
-Trong src/frontend, chạy `npm ci`, bỏ cả hai biến `EXPO_PUBLIC_AUTH_FIXTURE` và `EXPO_PUBLIC_MY_BOOKINGS_FIXTURE` khỏi môi trường và các file .env. Đặt `EXPO_PUBLIC_API_URL` bằng địa chỉ backend mà thiết bị truy cập được, không kèm /api/v1. Chạy `npx expo start --clear`. Không đưa khóa backend vào ứng dụng.
+Trong src/frontend, chạy `npm ci`, bỏ các biến `EXPO_PUBLIC_ROOM_SCENARIO`, `EXPO_PUBLIC_AUTH_FIXTURE` và `EXPO_PUBLIC_MY_BOOKINGS_FIXTURE` khỏi môi trường và các file .env. Đặt `EXPO_PUBLIC_API_URL` bằng địa chỉ backend mà thiết bị truy cập được, không kèm /api/v1. Chạy `npx expo start --clear`. Không đưa khóa backend vào ứng dụng.
 
 - Hồ sơ cho phép thử lại kết nối. Mở Lịch đặt khi chưa đăng nhập, xác minh OTP và kiểm tra lịch cá nhân. Xem, sửa và hủy lịch dùng API với JWT. Chỉ thử sửa, hủy trên dữ liệu kiểm thử.
 - Thủ thư xem thông báo hủy sát giờ từ máy chủ. Tìm phòng, giữ chỗ, xác nhận, quản lý phòng và bảo trì dùng chung backend. Dùng tài khoản thủ thư để mở phòng và chọn ngày quản lý lịch. Xem danh sách bị ảnh hưởng trước khi xác nhận bảo trì. Sinh viên mở lại Thông báo để tải thông báo bảo trì. Dùng cơ sở dữ liệu thử nghiệm có hỗ trợ transaction và đã có phòng. Trên điện thoại đặt EXPO_PUBLIC_API_URL=http://<IP-LAN-máy-chạy-backend>:8000 trong src/frontend/.env, dùng cùng mạng riêng. Android Emulator mặc định dùng 10.0.2.2.
+
+## Kiểm tra tìm phòng và chi tiết
+
+Chạy `python main.py` ở `src/backend` sau khi kích hoạt môi trường Python. Máy chủ nạp `.env` trong cùng thư mục. Trong `src/frontend`, chạy `npx expo start -c --tunnel` để mở ứng dụng bằng Expo Go. Tunnel của Expo chỉ phục vụ ứng dụng. Điện thoại vẫn phải truy cập được địa chỉ FastAPI đã cấu hình. Khi Metro thiếu bộ nhớ, đặt `METRO_MAX_WORKERS=1` trong `src/frontend/.env`.
+
+- Chạy `npm run test:rooms` để kiểm tra tìm phòng, chi tiết và khoảng giờ qua OTP. Chạy `npm test` để kiểm tra cả luồng giữ chỗ.
+- Khách đọc `GET /api/v1/rooms?day=YYYY-MM-DD` và `GET /api/v1/rooms/{id}?day=YYYY-MM-DD`. Khi quay về kết quả, ứng dụng tải lại lịch theo bộ lọc đã chọn. Nếu máy chủ trả sai mã, tầng, số phòng hoặc lịch không hợp lệ, hãy thử lại hoặc tìm lại phòng.
+- Muốn thử riêng giao diện với dữ liệu mẫu, đặt `EXPO_PUBLIC_ROOM_SCENARIO=data` trong bản phát triển. Các tình huống khác gồm `search-error`, `detail-error`, `conflict` và `hold-conflict`. Phòng mẫu chỉ xem được khi đang dùng xác thực thật. Dùng chế độ mẫu bên dưới để thử cả bước đặt phòng.
 
 ## Chạy bản mẫu
 

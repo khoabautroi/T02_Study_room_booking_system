@@ -2,7 +2,8 @@ import { atHour, clockTime, DAY, libraryDay } from "../bookings/bookingService.t
 
 export const equipment = ["Máy chiếu", "Bảng trắng", "Màn hình"] as const;
 export type Equipment = typeof equipment[number];
-export type Room = { id?: string; number: string; floor: number; capacity: number; equipment: Equipment[]; locked: boolean };
+// The catalogue may include more device names than the selectable filters.
+export type Room = { id?: string; number: string; floor: number; capacity: number; equipment: string[]; locked: boolean };
 export type Selection = { room: string; floor?: number; roomId?: string; day: string; start: number; end: number };
 export type Query = Omit<Selection, "room"> & { equipment: Equipment[]; minSeats: number };
 export type Block = { kind: "booking" | "hold" | "maintenance"; start: number; end: number; expiresAt?: number };

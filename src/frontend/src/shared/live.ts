@@ -1,4 +1,5 @@
 import { authHeaders, type Session } from "../features/auth/authService.ts";
+import { ApiRoomRepository } from "../features/rooms/apiRoomRepository.ts";
 import type { RoomRepository, Selection } from "../features/rooms/roomService.ts";
 import type { Hold } from "../features/bookings/checkoutService.ts";
 
@@ -19,16 +20,21 @@ export function client(origin: string, session?: Session) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15000);
     try {
-      const response = await fetch(origin.replace(/\/+$/, "") + "/api/v1" + path, {
+      const response = await globalThis.fetch(origin.replace(/\/+$/, "") + "/api/v1" + path, {
         signal: controller.signal, method, body: JSON.stringify(body),
         headers: { "Content-Type": "application/json", ...(session ? authHeaders(session) : {}) },
       });
       if (response.status === 204) return undefined as T;
-      const data = await response.json();
-      if (!response.ok) throw new ApiError(response.status, data.detail);
-      return data;
+      if (!response.ok) {
+        // A gateway may return an HTML error page instead of FastAPI's JSON.
+        const data = await response.json().catch(() => null);
+        throw new ApiError(response.status, data?.detail);
+      }
+      return await response.json();
     } catch (e) {
       if (e instanceof ApiError) throw e;
+      if (controller.signal.aborted) throw new Error("Máy chủ phản hồi quá chậm. Vui lòng thử lại.");
+      if (e instanceof SyntaxError) throw new Error("Dữ liệu máy chủ không hợp lệ. Vui lòng thử lại.");
       throw new Error("Không nhận được phản hồi. Kiểm tra kết nối và tải lại trước khi thử lại.");
     } finally { clearTimeout(timeout); }
   };
@@ -36,11 +42,18 @@ export function client(origin: string, session?: Session) {
 
 export function roomApi(origin: string): RoomRepository {
   const get = client(origin);
-  return {
-    list: day => get("/rooms?day=" + encodeURIComponent(day)),
-    read: selection => get("/rooms/" + encodeURIComponent(selection.roomId ?? selection.room)
-      + "?day=" + encodeURIComponent(selection.day)),
-  };
+  return new ApiRoomRepository(async path => {
+    try {
+      return await get(path);
+    } catch (error) {
+      if (!(error instanceof ApiError)) throw error;
+      if (error.status === 401 || error.status === 403) error.message = "Bạn không có quyền xem lịch phòng.";
+      if (error.status === 404) error.message = "Không tìm thấy phòng. Hãy quay lại kết quả.";
+      if (error.status === 422) error.message = "Ngày tìm phòng không hợp lệ.";
+      if (error.status >= 500) error.message = "Không tải được lịch phòng. Vui lòng thử lại.";
+      throw error;
+    }
+  });
 }
 
 export function checkoutApi(origin: string, student: Session) {
