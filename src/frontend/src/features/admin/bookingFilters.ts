@@ -12,7 +12,7 @@ export function filterBookings(rows: Booking[], filters: BookingFilters, now: nu
   const term = filters.term.trim().toLowerCase();
   const priority = (b: Booking) => !b.cancelled && b.end > now ? 0 : 1;
   return rows.filter(row => (!filters.status || bookingStatus(row, now) === filters.status) &&
-    (!filters.day || libraryDay(row.start) === filters.day) && [row.id, row.room, row.owner, ...row.members]
+    (!filters.day || libraryDay(row.start) === filters.day) && [row.id, row.room, "R" + row.room, row.owner, ...row.members]
       .some(value => value.toLowerCase().includes(term)))
     .sort((a,b) => priority(a) - priority(b) || (priority(a) === 0 ? a.start - b.start : b.start - a.start) || a.id.localeCompare(b.id));
 }
