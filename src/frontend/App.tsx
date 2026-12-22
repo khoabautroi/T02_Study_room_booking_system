@@ -51,6 +51,7 @@ function StudySpace() {
     return () => { clearInterval(timer); sub.remove(); };
   }, []);
   function back() {
+    if (screen.kind === "room") void searchModel.refresh();
     dispatch({ type: "back" });
   }
 
