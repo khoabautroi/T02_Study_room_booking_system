@@ -244,13 +244,16 @@ def cancel_booking(db, actor, booking_id, clock):
         return session.with_transaction(write)
 
 
-def my_bookings(db, owner, now):
+def my_bookings(db, student_id, now):
     current, history = [], []
-    for record in db.bookings.find({"owner": owner}).sort("slots.0.hour", 1):
+    visible = {"$or": [{"owner": student_id}, {"participantIds": student_id}]}
+    for record in db.bookings.find(visible).sort("slots.0.hour", 1):
         item = booking_view(record)
         start = record["slots"][0]["hour"]
         end = record["slots"][-1]["hour"] + timedelta(hours=1)
-        item["editable"] = record["status"] == "confirmed" and start > now
+        item["editable"] = (
+            record["owner"] == student_id and record["status"] == "confirmed" and start > now
+        )
         item["lateCancellation"] = item["editable"] and start - now < timedelta(hours=24)
         if record["status"] == "confirmed" and end > now:
             current.append(item)

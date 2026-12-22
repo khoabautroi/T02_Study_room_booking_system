@@ -36,8 +36,9 @@ test("TC-09/10: find, book, view, cancel and find the entire interval again", as
   const booking = create();
   assert.equal(await available(), false);
   assert.deepEqual(await bookings.list(owner), [booking]);
-  assert.deepEqual(await bookings.list(member), []);
+  assert.deepEqual(await bookings.list(member), [booking]);
   await bookings.cancel(owner, booking, true);
+  assert.deepEqual(await bookings.list(member), [{ ...booking, cancelled: true }]);
   assert.ok(await available());
   const rows = await bookings.list(owner);
   assert.deepEqual(groupBookings(rows, "current", monday), []);
@@ -54,7 +55,7 @@ test("FR-16: edits check the entire schedule and retain the saved interval and m
     await assert.rejects(repo.update(owner, booking.id, {
       start: atHour(day,start), end: atHour(day,end), members: [...group,"24120005"],
     }), reason);
-    assert.deepEqual(await bookings.list(owner), [booking]);
+    assert.deepEqual(await bookings.list(owner), [booking, other]);
   }
   assert.equal(repo.slots(day, choice.room).length, 2);
   await repo.update(owner, booking.id, { ...changes(booking, booking.start, atHour(day,11)), members: [...group,"24120005"] });
@@ -62,7 +63,7 @@ test("FR-16: edits check the entire schedule and retain the saved interval and m
   clock.time = held.expiresAt;
   await repo.update(owner, booking.id, changes(booking, atHour(day,14), atHour(day,16)));
   assert.equal((await bookings.list(owner))[0].end, atHour(day,16));
-  assert.deepEqual((await bookings.list(member))[0], other);
+  assert.deepEqual(await bookings.list(member), await bookings.list(owner));
 });
 
 test("edits reject locked rooms, invalid member lists, invalid hours and dates outside the week", async () => {
@@ -103,10 +104,12 @@ test("TC-10: exactly 24h and over are ordinary cancellations; just under 24h req
   }
 });
 
-test("TC-20: a participant cannot read or change the booking; started and cancelled bookings are read-only", async () => {
+test("TC-20: participants have read-only access, and only the owner can change an upcoming booking", async () => {
   const { bookings, repo, create, clock } = fixture();
   const b = create();
-  assert.deepEqual(await bookings.list(member), []);
+  assert.deepEqual(await bookings.list(member), [b]);
+  assert.throws(() => bookings.update(member, b, changes(b)), /không thể sửa/);
+  assert.throws(() => bookings.cancel(member, b, true), /không thể hủy/);
   assert.equal(canChange(b,member,clock.time),false);
   await assert.rejects(repo.cancel(member,b.id,true));
   await assert.rejects(repo.update(member,b.id,changes(b)));
@@ -121,6 +124,19 @@ test("TC-20: a participant cannot read or change the booking; started and cancel
   assert.deepEqual(groupBookings(await bookings.list(owner),"previous",clock.time),[b]);
   assert.equal(canChange(b,owner,clock.time),false);
   assert.equal(canChange({ ...b, cancelled:true },owner,monday),false);
+});
+
+test("the calendar includes invited students only while their ID is in the roster", async () => {
+  const { bookings, create } = fixture();
+  const b = create();
+  const outsider = { ...member, id: "24129999" };
+  const unfiltered = new BookingService({ mine: async () => [b] });
+  assert.deepEqual(await unfiltered.list(outsider), []);
+  assert.deepEqual(await unfiltered.list(member), [b]);
+  const members = [owner.id, outsider.id, ...group.slice(2)];
+  await bookings.update(owner, b, { ...changes(b), members });
+  assert.deepEqual(await bookings.list(member), []);
+  assert.deepEqual(await bookings.list(outsider), [{ ...b, members }]);
 });
 
 test("a failed cancellation retains the booking and slot until a successful retry", async () => {

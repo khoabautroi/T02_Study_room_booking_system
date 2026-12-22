@@ -1,5 +1,5 @@
 import {
-  atHour, canChange, clockTime, DAY, isLate, libraryDay, validateChanges,
+  atHour, canChange, canView, clockTime, DAY, isLate, libraryDay, validateChanges,
   type Booking, type BookingRepository, type Changes, type Student,
 } from "./bookingService.ts";
 
@@ -27,7 +27,7 @@ function seed(now: number): Booking[] {
     rows.push({ ...make("SS-20" + i, i % 2 ? "201" : "104", atHour(libraryDay(now - i * DAY), 9)), cancelled: i % 3 === 0 });
   }
   const other = make("SS-401", "201", earliest + 3_600_000, accounts[1].id);
-  other.members[1] = accounts[0].id; // A participant must never see this in their own list.
+  other.members[1] = accounts[0].id;
   return libraryDay(other.start) <= sunday ? [...rows, other] : rows;
 }
 
@@ -53,7 +53,7 @@ export class PreviewRepository implements BookingRepository {
     return this.rows;
   }
   async mine(student: Student) {
-    return (await this.readRows()).filter(row => row.owner === student.id).map(copyBooking);
+    return (await this.readRows()).filter(row => canView(row, student)).map(copyBooking);
   }
   async listForStaff(session: Session | null) {
     requireLibrarian(session);
