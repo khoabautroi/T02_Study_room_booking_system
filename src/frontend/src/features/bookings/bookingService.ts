@@ -30,6 +30,9 @@ export function atHour(day: string, hour: number) {
 export function isLate(start: number, now: number) {
   return start > now && start - now < DAY;
 }
+export function canView(booking: Booking, student: Student) {
+  return booking.owner === student.id || booking.members.includes(student.id);
+}
 export function canChange(booking: Booking, student: Student, now: number) {
   return booking.owner === student.id && !booking.cancelled && booking.start > now;
 }
@@ -77,7 +80,7 @@ export class BookingService {
   private repository: BookingRepository;
   constructor(repository: BookingRepository, private now: () => number = Date.now) { this.repository = repository; }
   async list(student: Student) {
-    return (await this.repository.mine(student)).filter(b => b.owner === student.id);
+    return (await this.repository.mine(student)).filter(b => canView(b, student));
   }
   cancel(student: Student, booking: Booking, warned: boolean) {
     if (!canChange(booking, student, this.now())) throw new Error("Lịch này không thể hủy.");

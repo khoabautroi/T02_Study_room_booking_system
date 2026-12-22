@@ -44,7 +44,8 @@ test("TC-19/20: guests and both student roles (creator/participant) cannot use s
     assert.throws(()=>ledger.cancelForStaff(actor,b),/thủ thư/);
     assert.throws(()=>ledger.updateForStaff(actor,b,changes(b)),/thủ thư/);
   }
-  assert.deepEqual(await ledger.mine(member),[]);
+  assert.deepEqual(await ledger.mine(member),[b]);
+  assert.ok(!(await ledger.mine(unrelated)).some(row => row.id === b.id));
   assert.deepEqual(await ledger.mine(owner),[b]);
 });
 test("staff edit is atomic, uses the original owner and current room occupancy, and refuses stale detail", async () => {

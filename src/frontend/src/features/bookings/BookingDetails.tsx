@@ -46,6 +46,9 @@ export function BookingDetails({ booking, student, staff = false, now, editing, 
       <Text style={s.body}>{booking.id} · {bookingStatus(booking, now)}</Text>
       <Text style={s.date}>{range}</Text>
       <Text style={s.body}>Người tạo · {booking.owner}</Text>
+      {!staff && booking.owner !== student.id && (
+        <Text style={s.body}>Bạn là thành viên của nhóm và chỉ có quyền xem lịch này.</Text>
+      )}
       {editing && editable ? <>
         <Field label="Ngày (YYYY-MM-DD)" value={date} onChangeText={setDate} editable={!busy && !ongoing} />
         <View style={s.pair}>

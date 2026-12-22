@@ -56,7 +56,7 @@ Thư mục PA trong checkout có PDF PA1. Markdown cung cấp ánh xạ **nhóm*
 | TC-15 | Tìm theo mã/MSSV/phòng, kết hợp ngày/trạng thái và xóa lọc. Sửa trùng bị từ chối; sửa lịch đang diễn ra giữ giờ bắt đầu; hủy làm mới bản ghi, giữ bộ lọc và nhả slot. | UI quản trị và test sự kiện/quản trị. |
 | TC-16–18 | Email sai, lỗi gửi/thử lại; OTP 6 số, mã sai/hết hạn/đã dùng, gửi lại ở biên 60 giây; hủy về màn công khai, khôi phục My Bookings hoặc phòng/giờ, OTP chưa tạo hold. | UI và [test xác thực](../../src/features/auth/auth.test.mjs). Gửi và nhận thư thật còn phụ thuộc dịch vụ email. |
 | TC-19 | Thủ thư vào dashboard; khách/sinh viên bị chặn đọc và ghi qua service quản trị; sinh viên không có đường vào màn admin. | UI, test xác thực và quản trị. Phân quyền phía server chưa kiểm tra. |
-| TC-20 | Sinh viên chỉ đọc/sửa/hủy lịch do mình tạo và trong trạng thái cho phép. Thành viên vẫn nhận thông báo nhóm; booking đã qua hoặc đã hủy chỉ xem được. | UI và test lịch cá nhân/quản trị. |
+| TC-20 | Người tạo và thành viên trong nhóm xem được lịch. Sinh viên ngoài nhóm không thấy lịch. Chỉ người tạo được sửa hoặc hủy khi lịch còn cho phép. Lịch đã qua hoặc đã hủy chỉ xem được. | UI và test lịch cá nhân/quản trị. |
 
 ## Hành vi giao diện, hiệu năng và trợ năng
 

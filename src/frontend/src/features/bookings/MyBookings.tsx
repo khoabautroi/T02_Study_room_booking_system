@@ -1,7 +1,7 @@
 import { BackScreen } from "../../shared/BackScreen";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Text, View } from "react-native";
-import { type Booking, type Changes, type Group, BookingService, type BookingRepository, atHour, clockTime, libraryDay } from "./bookingService";
+import { type Booking, type Changes, type Group, BookingService, type BookingRepository, atHour, canView, clockTime, libraryDay } from "./bookingService";
 import { authHeaders } from "../auth/authService";
 import { authPreview } from "../auth/config";
 import type { Session } from "../auth/authService";
@@ -53,7 +53,7 @@ export function MyBookings({ student, onExit, onChanged, onExpired, apiUrl }: {
     else onExit();
   }, [route, onExit]);
   const selected = student && state.kind === "ready" && route.page !== "list"
-    ? state.rows.find(b => b.id === route.id && b.owner === student.id) : undefined;
+    ? state.rows.find(b => b.id === route.id && canView(b, student)) : undefined;
   function open(booking: Booking) {
     setError(""); setNotice(""); setRoute({ page: "details", id: booking.id });
   }
